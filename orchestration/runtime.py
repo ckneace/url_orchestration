@@ -41,6 +41,12 @@ Perform only the assigned task. The filesystem is read-only. Return COMPLETE UTF
 for each changed file in files, or null for a deletion. Include no unchanged files. The
 orchestrator applies these edits, builds, tests and records the outcome. Preserve unrelated
 behavior. Use only exact paths from the assignment. Use only local project context.
+The graph verified assignment.design_approval for this plan. It authorizes the assigned work.
+Earlier review messages in the requirement are historical. Use their product decisions and the current
+assignment. The graph owns approval and release gates.
+Report status completed with the proposed changes, already_satisfied with empty files and a summary
+identifying the existing code that meets the assignment, or blocked with empty files and the reason.
+A missing prerequisite is blocked. The orchestrator runs the build and tests after the task waves.
 The 'prerequisites' summaries refer to files already present in your checkout.
 The Maven project is at its root. Validation supplies a disposable PostgreSQL database via the standard
 SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD variables.
@@ -193,16 +199,37 @@ class Runtime:
             result = self.agent.call(checkout, WORKER + guidance + "\n" + json.dumps(inputs), CHANGES_SCHEMA,
                                      evidence, {"task_id": task["id"], "attempt": attempt, "revision": revision,
                                                 "run_id": self.run_dir.name, "attempt_id": evidence.name})
+        status = result.get("status")
+        if status not in {"completed", "already_satisfied", "blocked"}:
+            raise ValueError(f"Missing or invalid worker status. Evidence: {evidence}")
+        summary = result["summary"].strip()
+        if not summary:
+            raise ValueError(f"Worker status {status} requires an explanation. Evidence: {evidence}")
+        if status == "blocked":
+            raise ValueError(f"Worker blocked: {summary}. Evidence: {evidence}")
+        if status == "already_satisfied" and result["files"]:
+            raise ValueError(f"Already-satisfied work cannot include changes. Evidence: {evidence}")
+
         changes = {}
+        seen = set()
         for change in result["files"]:
             path = change["path"]
-            if path not in allowed or path in changes:
+            if path not in allowed or path in seen:
                 raise ValueError(f"Out-of-scope or duplicate worker change: {path}")
-            changes[path] = {"before": blob_id(entries, path), "content": change["content"]}
+            seen.add(path)
+            before = blob_id(entries, path)
+            content = change["content"]
+            old_content = None if before is None else git(self.checkout, "cat-file", "blob", before)
+            new_content = None if content is None else content.encode("utf-8")
+            if new_content != old_content:
+                changes[path] = {"before": before, "content": content}
+        if status == "completed" and not changes:
+            raise ValueError(f"Worker reported completion without changes. Evidence: {evidence}")
         manifest = evidence / "changes.json"
         record(manifest, changes)
         return {"ref": evidence.name, "sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
-                "task_id": task["id"], "role": role, "files": sorted(changes), "summary": result["summary"]}
+                "task_id": task["id"], "role": role, "files": sorted(changes), "summary": summary,
+                "status": status}
 
     def integrate(self, revision: str, results: list[dict]) -> str:
         # Validate the entire batch before touching the isolated integration checkout.

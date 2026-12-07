@@ -1,6 +1,14 @@
 # URL shortener engineering workflow
 
-This project starts with the Maven build configuration, a Python workflow and a small HTTP acceptance suite. The first planner reads the requirement and the committed tests before proposing a service design. Java generation begins only after a human approves that plan. Each approved release gets its own local branch, where the Spring Boot service can run on its own.
+This workflow builds and extends a Spring Boot URL shortener. The planner reads a requirement and inspects the selected Git revision. You review the plan before Java generation and review the tested commit before release.
+
+| Branch | Application | Use |
+| --- | --- | --- |
+| `greenfield` | Java-free Maven scaffold and initial HTTP checks | Run the greenfield requirement to build the v1 service. |
+| `brownfield` | Approved v1 service with link creation, redirects and click counts | Run the expiration requirement against existing code and data. |
+| `main` | Latest promoted service, including expiration after v2 | Run the application in IntelliJ and start the next change. |
+
+All three branches carry the current Python workflow, engineering instructions and requirements. The tags `v1-greenfield` and `v2-expiration` identify the exact tested release commits. Updating workflow files can move a branch past its release tag while preserving the same application.
 
 ## Set up
 
@@ -18,38 +26,101 @@ Pytest exercises the Python workflow. During validation, the runner uses `unitte
 
 ## Run and review
 
-Start at the repository root on `main`. The `greenfield` branch supplies the Java-free baseline. Each start resolves its base to a full commit ID and takes one requirement. Keep the same run ID across reviews.
+Run the workflow commands from the repository root on `main`. The `--base` option selects the starting Git revision for the isolated run checkout. Each review uses the same run ID and the current revision token printed by the CLI.
+
+On a fresh clone with published branches, create the local starting branches once if they exist only under `origin/`.
+
+```sh
+git branch --track greenfield origin/greenfield
+git branch --track brownfield origin/brownfield
+```
+
+The `live-*` commands below are for an original release. Use `status` to inspect an existing active run. After promotion its records move to `.runs/archive/live-releases/<run-id>/`. For an independent review of an already released stage, choose an unused ID such as `review-brownfield-01` in the start and status commands and follow that run's printed review commands. Release approval records the result under `codex/reviewed/<run-id>`. Promotion uses the canonical live run and preserves existing release tags.
+
+### Greenfield
+
+Start from the Java-free `greenfield` branch.
 
 ```sh
 .venv/bin/python -m orchestration.cli start --run-id live-greenfield --base greenfield --requirement examples/01-greenfield.md
 .venv/bin/python -m orchestration.cli status --run-id live-greenfield
 ```
 
-The CLI prints the question, a path to the full plan and a copyable resume command with the review token. Read the API, schema, affected files and acceptance checks before approving. For changes, use the same command with `--action revise --message 'your requested change'`. A clarification takes `--action answer --message 'your answer'`. At release review, inspect the validation records in the run's state.json and review the diff in its checkout.
+Read `.runs/live-greenfield/plan.json`. The CLI prints a `resume --action approve` command at design review. Use that exact command to approve the API, schema and test plan and start implementation. To request changes, use the current revision token with `--action revise --message 'your requested change'`. If the planner asks a clarification question, use the printed `--action answer` command.
+
+At release review, check `.runs/live-greenfield/state.json` for the validation results and review the code in the run checkout.
 
 ```sh
 git -C .runs/live-greenfield/checkout diff origin/greenfield HEAD -- src pom.xml acceptance docs
 ```
 
-After approving the greenfield release, run the promotion command from `main`. It verifies that the approval and passing validation identify the same commit, advances `main` and `brownfield` to it, and creates the `v1-greenfield` tag.
+Approve the passing candidate with the release review command, which includes both the plan revision and the Git commit. Then promote the approved release from `main`.
 
 ```sh
 .venv/bin/python -m orchestration.promote greenfield
-.venv/bin/python -m orchestration.cli start --run-id live-brownfield --base v1-greenfield --requirement examples/02-expiration.md
 ```
 
-Review the expiration migration before implementation. After approving the release, promote it and start the analytics change from the resulting `v2-expiration` tag.
+The promotion argument is `greenfield`. The script uses it to find the `live-greenfield` run. Promotion advances local `main` and `brownfield` to the validated commit and tags it `v1-greenfield`. IntelliJ on `main` can then load the Java source under `src/main/java`.
+
+### Publish the brownfield baseline to GitHub
+
+Confirm the destination and compare the brownfield application, tests and build files to the v1 release. The diff should produce no output, even if newer instructions have changed the branch's commit.
+
+```sh
+git remote get-url origin
+git diff --exit-code v1-greenfield brownfield -- src acceptance docs pom.xml .mvn mvnw mvnw.cmd
+```
+
+If HTTPS pushes need authentication, sign in to GitHub CLI as an account with write access to `origin`. On macOS, install it with `brew install gh` if `gh` is missing. Complete browser sign-in and set up Git to use the GitHub CLI credential helper. [GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli)
+
+```sh
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git --hostname github.com
+```
+
+Push the baseline before starting the brownfield run when publishing it to GitHub. The push publishes only the local `brownfield` branch.
+
+```sh
+git push origin brownfield
+git ls-remote --exit-code origin refs/heads/brownfield
+```
+
+### Brownfield expiration
+
+Start from `brownfield` to use the v1 application and current workflow instructions.
+
+```sh
+.venv/bin/python -m orchestration.cli start --run-id live-brownfield --base brownfield --requirement examples/02-expiration.md
+.venv/bin/python -m orchestration.cli status --run-id live-brownfield
+```
+
+Read `.runs/live-brownfield/plan.json` before using the printed design approval command. Check the operator-only PATCH, the additive PostgreSQL table, and how a redirect racing an expiration change returns the correct status and count. The acceptance plan should cover upgrading data created by the old executable and recovering from a failed migration.
+
+Review `.runs/live-brownfield/state.json` and the candidate changes before using the printed release approval command.
+
+```sh
+git -C .runs/live-brownfield/checkout diff origin/brownfield HEAD -- src pom.xml acceptance docs
+```
+
+For the first v2 release, run promotion from a clean `main` after approving the tested commit. Promotion advances local `main` to the reviewed candidate and tags it `v2-expiration`. The `brownfield` branch keeps the v1 application as the starting point for another independent expiration run.
 
 ```sh
 .venv/bin/python -m orchestration.promote brownfield
-.venv/bin/python -m orchestration.cli start --run-id live-analytics --base v2-expiration --requirement examples/03-analytics.md
+```
+
+### Analytics and recovery
+
+Once `main` contains the v2 application, start the analytics change from `main` and answer any clarification in the same run.
+
+```sh
+.venv/bin/python -m orchestration.cli start --run-id live-analytics --base main --requirement examples/03-analytics.md
 .venv/bin/python -m orchestration.cli metrics
 ```
 
-On a planner or provider interruption, fix the reported issue and retry the same checkpoint.
+On a planner or provider interruption, fix the reported issue and retry the existing checkpoint with its run ID.
 
 ```sh
-.venv/bin/python -m orchestration.cli retry --run-id live-greenfield
+.venv/bin/python -m orchestration.cli retry --run-id live-brownfield
 ```
 
 ## Run the reviewed application

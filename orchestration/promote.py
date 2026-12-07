@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# A stage can pick up operator instructions and runner fixes on top of its release.
+WORKFLOW_PATHS = ("README.md", "AGENTS.md", "examples/", "orchestration/", "tests/",
+                  "requirements.txt", "pytest.ini")
 STAGES = {
     "greenfield": (None, "v1-greenfield"),
     "brownfield": ("v1-greenfield", "v2-expiration"),
@@ -46,10 +49,17 @@ def promote(stage):
                 or not test.get("ok") or test.get("revision") != sha):
             raise ValueError("Passing validation and release approval must identify the same commit.")
         seed = "refs/tags/" + before if before else "refs/heads/greenfield"
-        if git("rev-parse", seed+"^{commit}") != base:
-            raise ValueError(f"The run did not start at {seed}.")
-        if git("symbolic-ref", "--short", "HEAD") != "main" or git("rev-parse","HEAD") not in (base,sha):
-            raise ValueError("main must be at the run baseline or this reviewed commit.")
+        seed_sha = git("rev-parse", seed + "^{commit}")
+        if base != seed_sha:
+            if before is None:
+                raise ValueError(f"The run did not start at {seed}.")
+            git("merge-base", "--is-ancestor", seed_sha, base)
+            excludes = [f":(exclude){path}" for path in WORKFLOW_PATHS]
+            if git("diff", "--name-only", "--no-renames", seed_sha, base, "--", ".", *excludes):
+                raise ValueError(f"The baseline contains changes outside the workflow since {before}.")
+        if (git("symbolic-ref", "--short", "HEAD") != "main"
+                or git("rev-parse", "HEAD") not in (seed_sha, base, sha)):
+            raise ValueError("main must be at the stage seed, run baseline, or reviewed commit.")
         if git("status", "--porcelain", "--untracked-files=no"):
             raise ValueError("Review tracked changes in the main checkout before promotion.")
         git("merge-base", "--is-ancestor", base, sha)
@@ -62,18 +72,16 @@ def promote(stage):
             if published is not None or git("rev-parse","HEAD") != sha:
                 raise ValueError("The published release ref must identify the validated commit.")
         updates = []
-        if tag:
+        if stage == "greenfield":
             branch = "refs/heads/brownfield"
             old = refs.get(branch)
             if old != sha:
-                allowed = {base}
-                if stage == "greenfield":
-                    allowed.add(refs.get("refs/tags/archive/greenfield-before-rate-limits"))
-                if not old or old not in allowed:
+                if old != base:
                     raise ValueError("The brownfield branch has independent work. Review it before promotion.")
                 if "branch "+branch in git("worktree","list","--porcelain").splitlines():
                     raise ValueError("brownfield is checked out in a separate worktree.")
                 updates.append(f"update {branch} {sha} {old}")
+        if tag:
             tagref = "refs/tags/"+tag
             if tagref not in refs:
                 updates.append(f"create {tagref} {sha}")
