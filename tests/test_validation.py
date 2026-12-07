@@ -21,11 +21,11 @@ def test_validation_builds_exact_old_jar_and_runs_original_tests(tmp_path):
     wrapper.write_text(
         "#!/bin/sh\nset -eu\nmkdir -p target/surefire-reports\n"
         "cp revision.txt target/app.jar\n"
-        "cat src/test/test-input.txt\n"
+        "cat src/test/java/test-input.txt\n"
         """echo '<testsuite tests="1" skipped="0"/>' > target/surefire-reports/TEST-app.xml\n"""
     )
     wrapper.chmod(0o755)
-    java_tests = repo / "src/test"
+    java_tests = repo / "src/test/java"
     java_tests.mkdir(parents=True)
     (java_tests / "test-input.txt").write_text("original junit suite")
     (repo / "revision.txt").write_text("original jar")
@@ -64,6 +64,19 @@ def test_validation_builds_exact_old_jar_and_runs_original_tests(tmp_path):
     assert all(cmd["exit_code"] == 0 for cmd in report["commands"])
     assert all(Path(path).exists() for path in report["artifacts"])
     assert git(repo, "status", "--short") == ""
+
+    # A passing replacement suite must not hide a broken original contract.
+    (repo / "revision.txt").write_text("regression")
+    http.write_text(
+        "import unittest\nclass Replacement(unittest.TestCase):\n"
+        "    def test_trivial(self):\n        self.assertTrue(True)\n"
+    )
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "candidate with a broken original contract")
+    failed = validate(repo, tmp_path / "regression-evidence", baseline)
+    assert not failed["ok"]
+    assert "original-http exited 1" in failed["output"]
+    assert "test_uses_candidate" in failed["output"]
 
 
 def test_failed_build_keeps_exit_code_and_full_log(tmp_path):

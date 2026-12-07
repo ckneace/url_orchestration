@@ -28,15 +28,6 @@ def _requires_baseline(suite: Path) -> bool:
     return False
 
 
-def _changed_suite(original: Path, current: Path) -> bool:
-    for path in original.rglob("*"):
-        if path.is_file():
-            candidate = current / path.relative_to(original)
-            if not candidate.is_file() or candidate.read_bytes() != path.read_bytes():
-                return True
-    return False
-
-
 def _jar(project: Path) -> Path:
     jars = list((project / "target").glob("*.jar"))
     if len(jars) != 1:
@@ -132,7 +123,7 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                 if needs_baseline or _requires_baseline(old / "acceptance"):
                     run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"], old)
                     env["URLSHORTENER_BASELINE_JAR"] = str(_jar(old))
-                if _changed_suite(old / "src/test", checkout / "src/test"):
+                if (old / "src/test/java").is_dir():
                     regression = work / "regression"
                     clone(regression, "HEAD", "regression")
                     tests = regression / "src/test"
@@ -140,7 +131,7 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                         shutil.rmtree(tests)
                     shutil.copytree(old / "src/test", tests)
                     junit(regression, "original-junit", "test")
-                if _changed_suite(old / "acceptance", suite):
+                if list((old / "acceptance").glob("test_*.py")):
                     acceptance(old / "acceptance", "original-http", env)
             acceptance(suite, "candidate-http", env)
             result.update(ok=True, output="All build and acceptance checks passed.")
