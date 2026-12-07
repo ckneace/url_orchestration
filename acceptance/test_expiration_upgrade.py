@@ -6,7 +6,7 @@ SHORTENER_UPGRADE_SOURCE_DB, SHORTENER_UPGRADE_SUCCESS_DB and
 SHORTENER_UPGRADE_RECOVERY_DB. The fixture never drops supplied databases.
 """
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import http.client
 import json
@@ -242,7 +242,7 @@ class UpgradeFixture:
         if bearer is not None:
             headers["Authorization"] = f"Bearer {bearer}"
         body = None if payload is None else json.dumps(payload).encode("utf-8")
-        with http.client.HTTPConnection(HOST, port, timeout=timeout) as connection:
+        with closing(http.client.HTTPConnection(HOST, port, timeout=timeout)) as connection:
             connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
                 return response.status, response.headers, response.read()
