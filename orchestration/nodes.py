@@ -86,6 +86,16 @@ def revise(state, decision, updates):
     }
 
 
+def design_approval(state):
+    revision = state["plan_revision"]
+    for decision in reversed(state.get("decisions", [])):
+        if (decision.get("kind") == "design" and decision.get("action") == "approve"
+                and decision.get("plan_revision") == decision.get("revision") == revision
+                and not decision.get("stale_by")):
+            return decision
+    return None
+
+
 def failure_updates(state, message, entries=()):
     return {
         "status": "rolling_back", "failure": message,
@@ -176,6 +186,9 @@ class Nodes:
             return failure_updates(state, f"could not replay retained artifacts: {exc}")
 
     def dispatch(self, state):
+        approval = design_approval(state)
+        if approval is None:
+            return failure_updates(state, "Cannot dispatch without approval of the current design.")
         results = dict(state["results"])
         tasks = index_tasks(state["plan"])
         batch = [task for key, task in tasks.items()
@@ -195,7 +208,8 @@ class Nodes:
                 inputs = [results[key] for key in task["depends_on"]]
                 entries.append(event(state, "task_started", task_id=task_id, attempt=1))
                 design = {key: state["plan"][key] for key in task.get("contracts", CONTRACTS)}
-                future = pool.submit(self.runtime.work, state["requirement"], {**task, "design": design},
+                assignment = {**task, "design": design, "design_approval": approval}
+                future = pool.submit(self.runtime.work, state["requirement"], assignment,
                                      state["revision"], inputs, 1)
                 pending[future] = task_id
             for future in as_completed(pending):
@@ -243,6 +257,9 @@ class Nodes:
         }
 
     def repair(self, state):
+        approval = design_approval(state)
+        if approval is None:
+            return failure_updates(state, "Cannot repair without approval of the current design.")
         tasks = state["plan"]["tasks"]
         task = {
             "id": "_repair", "role": "repair",
@@ -252,6 +269,7 @@ class Nodes:
             "acceptance": [check for t in tasks for check in t["acceptance"]],
             "depends_on": [t["id"] for t in tasks],
             "design": {key: state["plan"][key] for key in CONTRACTS},
+            "design_approval": approval,
         }
         entries = [event(state, "repair_started", task_id=task["id"], attempt=2)]
         try:
