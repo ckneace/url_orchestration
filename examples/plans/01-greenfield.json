@@ -1,0 +1,114 @@
+{
+  "overview": "This is a Java-free greenfield baseline with a Spring Boot 3.5.16 and Java 21 Maven project, datasource properties, and a reviewed packaged HTTP suite. There is no Java application, schema, prior executable, or application data to migrate in the checkout. On create, the controller filter charges the peer IP and bounds the body. ShortLinkController parses and validates the request, ShortLinkService generates a Base62 candidate, and JdbcShortLinkRepository attempts a parameterized insert. After the insert commits, the controller returns 201 with the CreateShortLinkResponse record. The reviewed GreenfieldContract.test_returned_short_url_and_click_semantics exercises that path through the packaged JAR. The reviewed suite also covers 32 concurrent redirects with eight workers and restart, writer contention and recovery at a 250 ms lock timeout with a two-second scheduling margin, unsupported media type, and duplicate url fields. No design-review conflict was found with those checks. Implementation and supplemental packaged HTTP acceptance can start in parallel. JUnit work follows implementation so it can use the implemented Java signatures. This plan is based on read-only inspection.",
+  "api": "POST /api/urls takes an application/json object containing exactly one string field, url. Accept an absolute HTTP(S) URI with a host and without user info, up to 2,048 UTF-8 bytes in the decoded string. Accept up to 8,192 body bytes, including when the request is streamed. Preserve the submitted URL and make no outbound request. After commit, return 201 application/json with {\"code\":\"<eight case-sensitive ASCII Base62 characters>\",\"url\":\"<submitted destination>\",\"shortUrl\":\"<configured origin>/<code>\"}. SHORTENER_PUBLIC_BASE_URL defaults to http://127.0.0.1:8080 and accepts an HTTP(S) origin with optional port and trailing slash. Host and forwarding headers have no effect. GET /{code} returns 302 after committing one increment, with Location set to the stored destination including its query and fragment, and Cache-Control: no-store. Ignore the short link's query. HEAD /{code} returns 405 with Allow: GET and no response body or increment. GET /api/urls/{code}/analytics returns 200 application/json with {\"code\":\"<code>\",\"redirectCount\":0}, where redirectCount is the stored nonnegative integer. Unknown codes return 404 on either GET. JSON errors have shape {\"error\":\"<identifier>\"}. Proposed identifiers are invalid_request (400 for invalid JSON, fields or destination), body_too_large (413), unsupported_media_type (415), not_found (404), rate_limited (429), storage_busy (503 for writer SQLSTATE 55P03), code_collision_exhausted (503 after five insert conflicts), and internal_error (500 for unexpected failures, including unrelated storage faults). Failed creates add no row and failed redirects add no count or Location. Create and both GET routes charge the connection peer IP before input validation or storage access, including invalid attempts and lookup misses. Explicit HEAD rejection takes precedence. A denial returns Retry-After as a positive whole number of seconds. Proposed runtime settings are SHORTENER_CREATE_BURST and SHORTENER_CREATE_REFILL_PER_MINUTE (10 each), SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE (120 each), SHORTENER_MAX_TRACKED_CLIENTS (10,000), and SHORTENER_CLIENT_IDLE_SECONDS (600). All are positive integers. Both GETs share the read bucket. When the table is full, deny new peers if no idle fully refilled entry can be reclaimed and retain existing peers' limits.",
+  "schema": "Human approval is required for the initial DDL that creates public.short_links with code varchar(8) COLLATE \"C\" PRIMARY KEY and CHECK (code ~ '^[0-9A-Za-z]{8}$'), destination text NOT NULL, and redirect_count bigint NOT NULL DEFAULT 0 CHECK (redirect_count >= 0). Approval covers the primary-key index and these constraints and default. There are no other schema changes or data rewrites. Apply the initial DDL idempotently at startup so the same database survives a process restart. An existing compatible table keeps its rows and counts. An incompatible pre-existing table requires operator resolution before deployment. A parameterized INSERT ... ON CONFLICT (code) DO NOTHING enforces unique case-sensitive codes. An inserted row starts at zero, and a committed insert is the point at which HTTP success can be sent. A conflict leaves the original row intact, and five conflicts produce 503. A parameterized UPDATE with redirect_count = redirect_count + 1 and RETURNING destination atomically retrieves the target and adds one count, with 302 sent only after commit. An update matching no row produces 404. Count overflow or an unrelated database rejection produces 500 with no mutation from the failed statement. Use one autocommit statement per mutation attempt or an equivalent transaction that rolls back before the error response. Configure every physical pooled connection with SHORTENER_LOCK_TIMEOUT_MS, a positive integer defaulting to 5,000 ms. PostgreSQL applies this per lock acquisition. It is distinct from the proposed 2,000 ms connection pool acquisition timeout and does not bound total request time.",
+  "inspected_files": [
+    ".mvn/wrapper/maven-wrapper.properties",
+    "pom.xml",
+    "src/main/resources/application.properties",
+    "acceptance/test_greenfield_contract.py"
+  ],
+  "question": "",
+  "tasks": [
+    {
+      "id": "service",
+      "role": "implementation",
+      "description": "Build the runnable Java 21 Spring Boot 3.5 service. Use constructor injection and component discovery under com.example.shortener. Keep handlers, filters and shared error mapping in controller, use cases, Base62 generation and the limiter in service, both repository types and all runtime SQL in repository, and all Java records in model without Spring or JDBC dependencies. Keep ShortenerConfiguration.dataSource() focused on the PostgreSQL pool, bound to SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD. Initialize every physical connection with positive SHORTENER_LOCK_TIMEOUT_MS (default 5000) and set a separate 2000 ms pool acquisition timeout. Provide deterministic test constructors for replacing code generation and monotonic time. Generate eight characters with independent SecureRandom.nextInt(62) draws over digits, uppercase and lowercase letters. Create public.short_links at startup with the approved idempotent DDL: code varchar(8) COLLATE \"C\" PRIMARY KEY CHECK (code ~ '^[0-9A-Za-z]{8}$'), destination text NOT NULL, redirect_count bigint NOT NULL DEFAULT 0 CHECK (redirect_count >= 0). Preserve existing compatible rows. Use parameterized INSERT ... ON CONFLICT (code) DO NOTHING for at most five attempts and a single parameterized UPDATE that increments and returns destination. Use autocommit per mutation statement or explicit commit and rollback so success follows commit. Run ./mvnw clean verify with the disposable PostgreSQL environment.",
+      "depends_on": [],
+      "files": [
+        "src/main/java/com/example/shortener/ShortenerApplication.java",
+        "src/main/java/com/example/shortener/ShortenerConfiguration.java",
+        "src/main/java/com/example/shortener/controller/ShortLinkController.java",
+        "src/main/java/com/example/shortener/controller/ShortenerRequestFilter.java",
+        "src/main/java/com/example/shortener/controller/ApiErrorHandler.java",
+        "src/main/java/com/example/shortener/service/ShortLinkService.java",
+        "src/main/java/com/example/shortener/service/Base62CodeGenerator.java",
+        "src/main/java/com/example/shortener/service/RateLimiter.java",
+        "src/main/java/com/example/shortener/repository/ShortLinkRepository.java",
+        "src/main/java/com/example/shortener/repository/JdbcShortLinkRepository.java",
+        "src/main/java/com/example/shortener/model/ShortLink.java",
+        "src/main/java/com/example/shortener/model/CreateShortLinkRequest.java",
+        "src/main/java/com/example/shortener/model/CreateShortLinkResponse.java",
+        "src/main/java/com/example/shortener/model/ShortLinkAnalyticsResponse.java",
+        "src/main/java/com/example/shortener/model/ApiError.java",
+        "src/main/resources/application.properties",
+        "src/main/resources/schema.sql"
+      ],
+      "acceptance": [
+        "POST /api/urls accepts exactly one JSON string field url. Accept HTTP(S) destinations with a host, zero user info and at most 2048 UTF-8 bytes. Enforce the inclusive 8192-byte body limit on declared and streamed bodies. Store the submitted string without outbound contact. After commit return 201 application/json with exactly code, url and shortUrl. Form the absolute shortUrl with SHORTENER_PUBLIC_BASE_URL, default http://127.0.0.1:8080, independent of request Host and forwarding headers.",
+        "GET /{code} returns 302 only after one committed increment, with the stored destination in Location and Cache-Control: no-store. Preserve the destination query and fragment and ignore the inbound query. HEAD /{code} returns 405 with Allow: GET and leaves the count unchanged. GET /api/urls/{code}/analytics returns 200 application/json with exactly code and integer redirectCount and leaves the count unchanged. Codes are case-sensitive.",
+        "Return application/json with one nonempty error field for 400 invalid_request, 413 body_too_large, 415 unsupported_media_type, 404 not_found for either absent GET, 429 rate_limited, 503 storage_busy for writer SQLSTATE 55P03, 503 code_collision_exhausted after five conflicts, and 500 internal_error for unexpected failures including unrelated storage faults. Roll back failed transactions. Errors add no row or increment and carry no Location. Log route template, status, elapsed time and a safe failure category where appropriate. Keep submitted destinations, bodies and raw database messages out of request diagnostics and all internals out of HTTP errors.",
+        "Charge the connection peer IP before validation and database access on POST and both GET paths, including invalid attempts and misses. Ignore forwarding headers and reject HEAD with 405. Configure positive SHORTENER_CREATE_BURST and SHORTENER_CREATE_REFILL_PER_MINUTE (10 each), SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE (120 each), SHORTENER_MAX_TRACKED_CLIENTS (10000) and SHORTENER_CLIENT_IDLE_SECONDS (600). Use monotonic refill and atomic token claims. Reclaim idle entries only once both buckets are full. If no slot can be reclaimed, deny new peers while continuing to enforce existing limits. Denials return a positive whole-second Retry-After and leave PostgreSQL state intact."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    },
+    {
+      "id": "packaged-http",
+      "role": "acceptance",
+      "description": "Add supplemental Python stdlib unittest coverage alongside the reviewed acceptance/test_greenfield_contract.py. Run via validation with python3 -m unittest discover -s acceptance -p 'test_*.py'. Launch java -jar using URLSHORTENER_JAR from an isolated temporary directory beneath URLSHORTENER_TEST_DIR and a loopback port. Use the fresh PostgreSQL database supplied by SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD. Use non-following HTTP clients, bound subprocess and request waits, clean up service processes, and retain sample sizes and conditions in test output. Compare test-owned rows or table snapshots in public.short_links (case-sensitive code primary key, destination non-null text, redirect_count nonnegative bigint default zero).",
+      "depends_on": [],
+      "files": [
+        "acceptance/test_shortener_limits.py"
+      ],
+      "acceptance": [
+        "With quota sized for the input matrix, POST application/json to /api/urls. Verify 2048 UTF-8 destination bytes and 8192 body bytes are accepted and one extra destination byte yields 400 invalid_request. Test both declared and streamed bodies over 8192 bytes for 413 body_too_large, including a streamed body at the limit that succeeds. Exercise missing, non-string, malformed, relative, unsupported-scheme, no-host and credential-bearing destinations for 400 invalid_request. Check every rejection against PostgreSQL and require an application/json error object with the stable identifier and no internal details.",
+        "Run with small independent SHORTENER_CREATE_BURST, SHORTENER_CREATE_REFILL_PER_MINUTE, SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE settings. Prove an invalid create consumes a token and forwarded-IP changes cannot bypass a depleted creation bucket. Show the remaining read bucket works, analytics and redirects spend from that same bucket, and a lookup miss consumes quota. Verify 429 application/json {\"error\":\"rate_limited\"}, a positive whole-second Retry-After, no Location, and unchanged rows and counts after denials.",
+        "Seed codes that differ only in case with separate destinations and verify exact-case routing. Assert POST success exposes exactly code, url and shortUrl using the test SHORTENER_PUBLIC_BASE_URL. For GET /{code}, assert 302, the original Location and Cache-Control: no-store without following redirects. For GET /api/urls/{code}/analytics, assert 200 with exactly code and integer redirectCount. Cover absent codes on both GET routes with 404 application/json {\"error\":\"not_found\"}. Check persisted state for both seeded rows."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    },
+    {
+      "id": "junit",
+      "role": "acceptance",
+      "description": "Use the implemented Java signatures. Add JUnit service tests with a fake ShortLinkRepository and controlled code source, limiter tests with a controllable monotonic clock, JDBC tests against real PostgreSQL, and a random-port Spring Boot 3.5 HTTP recovery test. Run ./mvnw clean verify with the disposable PostgreSQL database supplied by SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD. Each test owns its rows or schema and cleans them up. Use constructor test seams under com.example.shortener.service and keep repository types under com.example.shortener.repository and Java records under com.example.shortener.model.",
+      "depends_on": [
+        "service"
+      ],
+      "files": [
+        "src/test/java/com/example/shortener/service/ShortLinkServiceTest.java",
+        "src/test/java/com/example/shortener/service/RateLimiterTest.java",
+        "src/test/java/com/example/shortener/repository/JdbcShortLinkRepositoryTest.java",
+        "src/test/java/com/example/shortener/WriterRecoveryTest.java"
+      ],
+      "acceptance": [
+        "Check eight ASCII Base62 characters and case preservation. With a fake repository and deterministic codes, verify success on attempt five after four conflicts and termination after five conflicts with the failure mapped to 503 code_collision_exhausted. Existing links stay intact.",
+        "With monotonic time under test control, verify burst, refill, independent client and route-group quotas, concurrent claims for the last token, and positive rounded retry seconds. At the configured client cap, prove a new peer cannot displace an active peer, an existing peer remains limited, and reclaiming an idle fully refilled entry permits a new peer.",
+        "Against public.short_links, verify the zero bigint counter default, rejection of negative counts, case-sensitive unique code insertion and ON CONFLICT preserving the existing row. Verify JDBC increments atomically and returns the existing destination. Verify the lock timeout on more than one simultaneously borrowed physical connection.",
+        "Use HIGH test quotas via SHORTENER_CREATE_BURST, SHORTENER_CREATE_REFILL_PER_MINUTE, SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE, and SHORTENER_LOCK_TIMEOUT_MS=250. In a separately held transaction lock public.short_links IN SHARE MODE. Exercise one POST /api/urls and one GET /{code} while the lock is held. With injected TestRestTemplate named http, send redirect requests through http.withRedirects(DONT_FOLLOW). Assert bounded completion within 250 ms plus a stated two-second scheduling margin, 503 application/json {\"error\":\"storage_busy\"}, no Location, and unchanged persisted rows and counts. Release the lock, retry each operation, and assert 201 with code, url and shortUrl, 302 with the original Location and Cache-Control: no-store, and exactly one added row and one added increment. Verify GET /api/urls/{code}/analytics returns 200 with code and redirectCount. Retain sample sizes and timing conditions in test output."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    },
+    {
+      "id": "docs",
+      "role": "documentation",
+      "description": "Write docs/service.md for operators and maintainers. Describe how to build with ./mvnw clean verify and run the packaged service with java -jar. Cover the com.example.shortener controller, service, repository and model layout, PostgreSQL requirements, public API, persistence, validation and operating limits. Record verified behavior and the sample sizes and conditions from validation evidence.",
+      "depends_on": [
+        "service",
+        "packaged-http",
+        "junit"
+      ],
+      "files": [
+        "docs/service.md"
+      ],
+      "acceptance": [
+        "Document POST /api/urls with application/json {\"url\":\"...\"}, 201 with code, url and shortUrl, the HTTP(S) host and user-info rule, 2048 UTF-8 destination bytes and 8192 body bytes including streaming. Document SHORTENER_PUBLIC_BASE_URL (http://127.0.0.1:8080), exact short URL use, and origin independence from request headers. Document GET /{code} with 302, original Location and Cache-Control: no-store, ignored short-link query, HEAD with 405 and Allow: GET, and GET /api/urls/{code}/analytics with 200 and code and redirectCount.",
+        "Document JSON error shape and identifiers for 400 invalid_request, 404 not_found, 413 body_too_large, 415 unsupported_media_type, 429 rate_limited, 503 storage_busy, 503 code_collision_exhausted and 500 internal_error. Cover Retry-After, the no-mutation guarantees on rejections, and safe diagnostics.",
+        "Document SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD, and approval of initial public.short_links DDL with case-sensitive eight-character Base62 primary key, non-null destination text and nonnegative bigint redirect_count defaulting to zero. Describe startup initialization, existing compatible data, commit-before-response guarantees, atomic increments, the five-attempt collision limit, SQLSTATE 55P03, SHORTENER_LOCK_TIMEOUT_MS (5000, per lock acquisition), and the separate 2000 ms pool acquisition limit.",
+        "Document positive SHORTENER_CREATE_BURST and SHORTENER_CREATE_REFILL_PER_MINUTE (10 each), SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE (120 each), SHORTENER_MAX_TRACKED_CLIENTS (10000) and SHORTENER_CLIENT_IDLE_SECONDS (600). Explain charge-before-validation, shared read quota, idle reclamation, denial for new peers at capacity, single-instance scope, quotas resetting at restart, and reverse-proxy clients sharing the proxy peer IP. Link the JUnit and Python validation commands and record the actual concurrency, contention and recovery checks."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    }
+  ]
+}
