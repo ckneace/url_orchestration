@@ -7,11 +7,15 @@ import com.example.shortener.model.ApiError;
 import com.example.shortener.model.CreateShortLinkRequest;
 import com.example.shortener.model.CreateShortLinkResponse;
 import com.example.shortener.model.ShortLink;
-import com.example.shortener.model.ShortLinkAnalyticsResponse;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -25,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.convention.TestBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.datasource.url=${SPRING_DATASOURCE_URL}",
@@ -41,6 +46,14 @@ class WriterRecoveryTest {
     private static final Duration LOCK_TIMEOUT = Duration.ofMillis(250);
     private static final Duration SCHEDULING_MARGIN = Duration.ofSeconds(2);
     private static final String CREATE_PATH = "/api/urls";
+    private static final Instant TEST_INSTANT = Instant.parse("2035-06-08T00:00:00Z");
+
+    @TestBean
+    private Clock utcClock;
+
+    static Clock utcClock() {
+        return Clock.fixed(TEST_INSTANT, ZoneOffset.UTC);
+    }
 
     @Autowired
     private TestRestTemplate http;
@@ -62,6 +75,7 @@ class WriterRecoveryTest {
             String redirectPath = "/" + originalLink.code();
             List<ShortLink> before = storedRows(original, next);
             assertThat(before).containsExactly(new ShortLink(originalLink.code(), original, 0));
+            assertThat(storedDailyCounts(originalLink.code())).isEmpty();
 
             try (Connection blocker = dataSource.getConnection()) {
                 blocker.setAutoCommit(false);
@@ -73,6 +87,7 @@ class WriterRecoveryTest {
                     assertStorageBusy("redirect", () -> http.withRedirects(DONT_FOLLOW)
                             .getForEntity(redirectPath, ApiError.class));
                     assertThat(storedRows(original, next)).isEqualTo(before);
+                    assertThat(storedDailyCounts(originalLink.code())).isEmpty();
                 } finally {
                     blocker.rollback();
                 }
@@ -86,14 +101,36 @@ class WriterRecoveryTest {
             assertThat(redirect.getHeaders().getCacheControl()).isEqualTo("no-store");
             assertThat(storedRows(original, next)).containsExactlyInAnyOrder(
                     new ShortLink(originalLink.code(), original, 1), new ShortLink(recovered.code(), next, 0));
+            LocalDate today = LocalDate.ofInstant(utcClock.instant(), ZoneOffset.UTC);
+            assertThat(storedDailyCounts(originalLink.code())).containsExactly(today + "|1");
 
-            ResponseEntity<ShortLinkAnalyticsResponse> analytics = http.getForEntity(
-                    CREATE_PATH + "/{code}/analytics", ShortLinkAnalyticsResponse.class, originalLink.code());
+            ResponseEntity<JsonNode> analytics = http.getForEntity(
+                    CREATE_PATH + "/{code}/analytics", JsonNode.class, originalLink.code());
             assertThat(analytics.getStatusCode()).isEqualTo(HttpStatus.OK);
-            assertThat(analytics.getBody()).isEqualTo(new ShortLinkAnalyticsResponse(originalLink.code(), 1));
+            assertThat(analytics.getHeaders().getContentType()).isNotNull()
+                    .matches(MediaType.APPLICATION_JSON::isCompatibleWith);
+            JsonNode body = analytics.getBody();
+            assertThat(body).isNotNull();
+            assertThat(body.size()).isEqualTo(3);
+            assertThat(body.path("code").textValue()).isEqualTo(originalLink.code());
+            assertThat(body.path("redirectCount").isIntegralNumber()).isTrue();
+            assertThat(body.path("redirectCount").longValue()).isEqualTo(1);
+            JsonNode days = body.path("days");
+            assertThat(days.isArray()).isTrue();
+            assertThat(days.size()).isEqualTo(7);
+            for (int index = 0; index < 7; index++) {
+                JsonNode day = days.get(index);
+                assertThat(day.size()).isEqualTo(2);
+                assertThat(day.path("date").textValue()).isEqualTo(today.minusDays(6 - index).toString());
+                assertThat(day.path("redirectCount").isIntegralNumber()).isTrue();
+                assertThat(day.path("redirectCount").longValue()).isEqualTo(index == 6 ? 1 : 0);
+            }
             assertThat(storedRows(original, next)).containsExactlyInAnyOrder(
                     new ShortLink(originalLink.code(), original, 1), new ShortLink(recovered.code(), next, 0));
-            System.out.println("HTTP recovery: one create and one redirect while locked, one retry of each after rollback, one analytics read");
+            assertThat(storedDailyCounts(originalLink.code())).containsExactly(today + "|1");
+            assertThat(storedDailyCounts(recovered.code())).isEmpty();
+            System.out.printf("HTTP recovery at %s: one create and one redirect refused while locked, "
+                    + "one retry of each after rollback, one analytics read with one dated redirect%n", TEST_INSTANT);
         } finally {
             jdbc.update("DELETE FROM public.short_links WHERE destination IN (?, ?)", original, next);
         }
@@ -131,5 +168,12 @@ class WriterRecoveryTest {
                 WHERE destination IN (?, ?) ORDER BY code
                 """, (row, index) -> new ShortLink(row.getString("code"), row.getString("destination"),
                 row.getLong("redirect_count")), original, next);
+    }
+
+    private List<String> storedDailyCounts(String code) {
+        return jdbc.query("""
+                SELECT redirect_date, redirect_count FROM public.short_link_daily_redirects WHERE code = ?
+                """, (row, index) -> row.getObject("redirect_date", LocalDate.class)
+                + "|" + row.getLong("redirect_count"), code);
     }
 }

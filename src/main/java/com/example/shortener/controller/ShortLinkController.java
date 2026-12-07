@@ -34,7 +34,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -128,17 +127,16 @@ public class ShortLinkController {
         };
     }
 
-    @GetMapping("/api/urls/{code}/analytics")
+    @RequestMapping(path = "/api/urls/{code}/analytics", method = {RequestMethod.GET, RequestMethod.HEAD})
     public ResponseEntity<ShortLinkAnalyticsResponse> analytics(@PathVariable String code,
                                                                  HttpServletRequest request) {
         if (request.getMethod().equals("HEAD")) {
             return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).header(HttpHeaders.ALLOW, "GET").build();
         }
         charge(request, false);
-        ShortLink link = service.analytics(code)
+        ShortLinkAnalyticsResponse analytics = service.analyticsWithDays(code)
                 .orElseThrow(() -> new Failure(HttpStatus.NOT_FOUND, "not_found"));
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                .body(new ShortLinkAnalyticsResponse(link.code(), link.redirectCount()));
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(analytics);
     }
 
     private void authorize(HttpServletRequest request) {

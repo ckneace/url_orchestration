@@ -1,3 +1,5 @@
 package com.example.shortener.model;
 
-public record ShortLinkAnalyticsResponse(String code, long redirectCount) {}
+import java.util.List;
+
+public record ShortLinkAnalyticsResponse(String code, long redirectCount, List<DailyRedirectCount> days) {}
