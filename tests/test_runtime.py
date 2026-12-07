@@ -8,8 +8,10 @@ from orchestration.runtime import Runtime, git
 
 
 class MockAgent:
-    def __init__(self, files):
+    def __init__(self, files, status, summary):
         self.files = files
+        self.status = status
+        self.summary = summary
 
     def call(self, checkout, prompt, schema, evidence, context):
         assert not (checkout / "examples").exists()
@@ -18,7 +20,8 @@ class MockAgent:
         assert not git(checkout, "remote")
         assert git(checkout, "rev-list", "--count", "HEAD").strip() == b"1"
         self.prompt = prompt
-        return {"summary": "mock result", "files": self.files}
+        assert self.status in schema["properties"]["status"]["enum"]
+        return {"status": self.status, "summary": self.summary, "files": self.files}
 
 
 @pytest.fixture
@@ -36,10 +39,13 @@ def runtime(tmp_path):
     return Runtime(source, tmp_path / "evidence-store", revision)
 
 
-def work(runtime, task_id, files, result, revision=None, artifacts=()):
-    runtime.agent = MockAgent(result)
-    return runtime.work("current requirement", {"id": task_id, "files": files, "role": "implementation"},
-                        revision or runtime.baseline, list(artifacts), 1)
+def work(runtime, task_id, files, result, revision=None, artifacts=(), *,
+         status="completed", summary="mock result"):
+    runtime.agent = MockAgent(result, status, summary)
+    approval = {"kind": "design", "action": "approve", "revision": "p1-approved",
+                "plan_revision": "p1-approved", "code_revision": runtime.baseline}
+    assignment = {"id": task_id, "files": files, "role": "implementation", "design_approval": approval}
+    return runtime.work("current requirement", assignment, revision or runtime.baseline, list(artifacts), 1)
 
 
 def test_git_integration_replay_and_rollback(runtime):
@@ -86,3 +92,22 @@ def test_runtime_rejects_paths_outside_assignment(runtime, path):
         work(runtime, "implementation", [path], [])
     with pytest.raises(ValueError, match="Out-of-scope"):
         work(runtime, "implementation", ["pom.xml"], [{"path": path, "content": "bad"}])
+
+
+@pytest.mark.parametrize("status,changes", [
+    ("blocked", []),
+    ("blocked", [{"path": "pom.xml", "content": "partial work"}]),
+    ("completed", []),
+    ("completed", [{"path": "pom.xml", "content": "pom.xml"}]),
+])
+def test_runtime_rejects_undelivered_worker_results(runtime, status, changes):
+    with pytest.raises(ValueError):
+        work(runtime, "app", ["pom.xml"], changes, status=status)
+    assert runtime.revision() == runtime.baseline
+
+
+def test_runtime_accepts_verified_no_change_for_satisfied_task(runtime):
+    artifact = work(runtime, "app", ["pom.xml"], [], status="already_satisfied",
+                    summary="Checked pom.xml at the assigned revision. It already has the requested build setup.")
+    assert not artifact["files"]
+    assert runtime.integrate(runtime.baseline, [artifact]) == runtime.baseline

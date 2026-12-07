@@ -86,6 +86,7 @@ PLAN_SCHEMA = obj(
                     contracts=array({"type": "string", "enum": ["api", "schema"]}))),
 )
 CHANGES_SCHEMA = obj(
+    status={"type": "string", "enum": ["completed", "already_satisfied", "blocked"]},
     summary=STRING,
     files=array(obj(path=STRING, content={"type": ["string", "null"]})),
 )

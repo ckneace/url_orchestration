@@ -10,6 +10,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from orchestration.graph import build_graph
+from orchestration.nodes import Nodes
 from orchestration.plan import validate_plan
 
 
@@ -162,3 +163,50 @@ def test_invalid_dependency_and_cycle_are_rejected_before_review():
     invalid["tasks"][0]["depends_on"] = ["guide"]
     with pytest.raises(CycleError):
         validate_plan(invalid)
+
+
+def test_revised_approval_reaches_workers_and_repair(tmp_path):
+    class RecordingAgent(MockAgent):
+        def __init__(self):
+            super().__init__()
+            self.worker_approvals = []
+
+        def work(self, requirement, task, revision, artifacts, attempt, failure=""):
+            self.worker_approvals.append((task["id"], task["design_approval"]))
+            return super().work(requirement, task, revision, artifacts, attempt, failure)
+
+    agent = RecordingAgent()
+    changed = plan()
+    changed["tasks"][0]["description"] = "Apply the operator-only change"
+    agent.proposals.append(changed)
+    agent.validations = [True, False, True]
+    with opened(agent, tmp_path) as graph:
+        first = graph.invoke(INITIAL, CONFIG)
+        release = decide(graph, first, "approve")
+        next_design = decide(graph, release, "revise", "Keep the revised design pending for my approval.")
+        assert gate(next_design)["revision"] != gate(first)["revision"]
+        agent.worker_approvals.clear()
+        checked = decide(graph, next_design, "approve")
+        current = checked["decisions"][-1]
+        assert current["kind"] == "design" and current["action"] == "approve"
+        assert current["revision"] == current["plan_revision"] == gate(next_design)["revision"]
+        assert current["code_revision"] == gate(next_design)["code_revision"]
+        assert {key for key, _ in agent.worker_approvals} == {"service", "guide", "_repair"}
+        assert all(approval == current for _, approval in agent.worker_approvals)
+        assert gate(checked)["kind"] == "release"
+
+
+@pytest.mark.parametrize("outdated", [{"plan_revision": "other"}, {"stale_by": "later"}])
+@pytest.mark.parametrize("method", ["dispatch", "repair"])
+def test_no_worker_runs_on_outdated_approval(tmp_path, method, outdated):
+    agent = MockAgent()
+    with opened(agent, tmp_path) as graph:
+        design = graph.invoke(INITIAL, CONFIG)
+    gate_revision = gate(design)["revision"]
+    approval = {"kind": "design", "action": "approve", "revision": gate_revision,
+                "plan_revision": gate_revision, "code_revision": "base", **outdated}
+    # A persisted decision can survive replanning as historical evidence.
+    state = {**design, "decisions": [approval], "failure": "original validation failed"}
+    result = getattr(Nodes(agent), method)(state)
+    assert result["status"] == "rolling_back"
+    assert all(call[0] != "work" for call in agent.calls)
