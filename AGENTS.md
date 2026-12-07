@@ -6,9 +6,13 @@ Use the current requirement and the approved task contract. Record user-visible 
 
 Build one independently runnable Spring Boot service. Use constructor injection. Keep the domain model independent of Spring and JDBC. Put HTTP mapping in controllers, business rules in services and SQL in a JDBC implementation behind a repository interface. Use the names ShortLinkController, ShortLinkService, ShortLinkRepository, JdbcShortLinkRepository and ShortLink where they fit.
 
+Return named Java records for the create and analytics responses so a reader can see each public field in one place. Keep the endpoint methods short enough to follow from request to service call to response. Use a shared error mapping when several endpoints handle the same failure.
+
 Use the Maven Wrapper for builds and JUnit for Java tests. Exercise service rules with a fake repository and persistence with real SQLite. Test the packaged service through its HTTP interface. Use temporary directories for test data.
 
 ## Design and evidence
+
+In the greenfield plan's overview, trace one create request through the proposed controller, service, repository insert and response record. Name the test that exercises that path on the packaged service. Read the committed HTTP tests before assigning new coverage. Add cases for behavior they do not already exercise.
 
 For each operation that changes durable state, identify the invariant, the database operation or transaction that protects it, and the point at which the client can receive success. Specify the HTTP response and the allowed state change if storage refuses the operation. Use a database constraint or atomic statement when it directly expresses the rule.
 

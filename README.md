@@ -1,6 +1,6 @@
 # URL shortener engineering workflow
 
-This project starts with the Maven build configuration and a Python workflow. The first planner inspects the checkout and proposes a service design. Java generation begins only after a human approves that plan. Each approved release gets its own local branch, where the Spring Boot service can run on its own.
+This project starts with the Maven build configuration, a Python workflow and a small HTTP acceptance suite. The first planner reads the requirement and the committed tests before proposing a service design. Java generation begins only after a human approves that plan. Each approved release gets its own local branch, where the Spring Boot service can run on its own.
 
 ## Set up
 
@@ -14,41 +14,42 @@ python3 -m venv .venv
 
 The workflow looks for `codex` on PATH, then tries the CLI bundled with ChatGPT for macOS in `/Applications`. If neither is available, design approval stays pending while you set up the CLI.
 
+Pytest exercises the Python workflow. During validation, the runner uses `unittest` to execute the baseline's HTTP tests against the generated JAR, then runs the candidate's HTTP suite. Both use disposable databases.
+
 ## Run and review
 
-Start at the repository root. Each start resolves its base to a full commit ID and takes one requirement. Keep the same run ID across reviews.
+For the three-branch demo, start at the repository root on `main`. The `greenfield` branch supplies the Java-free baseline. Each start resolves its base to a full commit ID and takes one requirement. Keep the same run ID across reviews.
 
 ```sh
-.venv/bin/python -m orchestration.cli start --run-id greenfield --requirement examples/01-greenfield.md
-.venv/bin/python -m orchestration.cli status --run-id greenfield
+.venv/bin/python -m orchestration.cli start --run-id live-greenfield --base greenfield --requirement examples/01-greenfield.md
+.venv/bin/python -m orchestration.cli status --run-id live-greenfield
 ```
 
 The CLI prints the question, a path to the full plan and a copyable resume command with the review token. Read the API, schema, affected files and acceptance checks before approving. For changes, use the same command with `--action revise --message 'your requested change'`. A clarification takes `--action answer --message 'your answer'`. At release review, inspect the validation records in the run's state.json and review the diff in its checkout.
 
 ```sh
-git -C .runs/greenfield/checkout diff "$(git rev-parse HEAD)" HEAD -- src pom.xml acceptance docs
+git -C .runs/live-greenfield/checkout diff origin/greenfield HEAD -- src pom.xml acceptance docs
 ```
 
-After approving the greenfield release, start the existing-link change from its reviewed branch. Review the schema proposal before implementation. Run the ambiguous request independently from the same known greenfield revision and answer the planner's question.
+In the local demo, run `.venv/bin/python .runs/promote-demo.py greenfield` after release approval to move the accepted result to `main` and `brownfield` and tag it `v1-greenfield`. Start the existing-link change from that tag and review the schema proposal before implementation. After approving the expiration release, promote it with the same helper and the `brownfield` argument. Run the ambiguous request against the resulting `v2-expiration` tag.
 
 ```sh
-.venv/bin/python -m orchestration.cli start --run-id expiration --base codex/reviewed/greenfield --requirement examples/02-expiration.md
-.venv/bin/python -m orchestration.cli start --run-id analytics --base codex/reviewed/greenfield --requirement examples/03-analytics.md
+.venv/bin/python -m orchestration.cli start --run-id live-brownfield --base v1-greenfield --requirement examples/02-expiration.md
+.venv/bin/python -m orchestration.cli start --run-id live-analytics --base v2-expiration --requirement examples/03-analytics.md
 .venv/bin/python -m orchestration.cli metrics
 ```
 
 On a planner or provider interruption, fix the reported issue and retry the same checkpoint.
 
 ```sh
-.venv/bin/python -m orchestration.cli retry --run-id greenfield
+.venv/bin/python -m orchestration.cli retry --run-id live-greenfield
 ```
 
 ## Run the reviewed application
 
-After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. To build and launch the reviewed service in a clean shell, select the desired branch. The generated docs/service.md on that branch describes the agreed HTTP contract.
+After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. In the three-branch demo, promotion advances `main` to that SHA. Build and launch from the promoted project root. The generated docs/service.md describes the agreed HTTP contract.
 
 ```sh
-git switch codex/reviewed/greenfield
 ./mvnw clean verify
 SHORTENER_DB="$PWD/shortener.db" java -jar target/shortener-0.1.0-SNAPSHOT.jar
 ```

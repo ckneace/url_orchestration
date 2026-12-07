@@ -44,8 +44,10 @@ the URLSHORTENER_JAR and URLSHORTENER_TEST_DIR environment variables."""
 
 
 BASELINE_TESTS = """
-A reviewed HTTP suite already exists. Preserve its contracts unless the new requirement changes
-them. For compatibility tests that need to launch the old binary, set module-level
+A reviewed HTTP suite already exists. The validator runs its original copy against the candidate
+JAR, including on a Java-free greenfield baseline. Add coverage alongside it and flag any
+conflict with the new requirement for design review. If the baseline has a runnable service
+and a test needs the old binary, set module-level
 BASELINE_REQUIRED = True in that test module and use URLSHORTENER_BASELINE_JAR to launch it.
 Use a disposable directory and retain the recorded checks in test output."""
 
