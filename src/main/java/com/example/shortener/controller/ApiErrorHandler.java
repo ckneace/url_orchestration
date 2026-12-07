@@ -6,10 +6,12 @@ import com.example.shortener.service.ShortLinkService.CodeCollisionExhaustedExce
 import com.example.shortener.service.ShortLinkService.InvalidDestinationException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -26,11 +28,18 @@ public class ApiErrorHandler {
             default -> new Failure(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error");
         };
         request.setAttribute(ShortenerRequestFilter.FAILURE_CATEGORY,
-                exception instanceof DataAccessException ? "storage_error" : failure.error);
+                exception instanceof DataAccessException || exception instanceof TransactionException
+                        ? "storage_error" : failure.error);
         ResponseEntity.BodyBuilder response = ResponseEntity.status(failure.status)
                 .contentType(MediaType.APPLICATION_JSON);
         if (failure.retryAfter > 0) {
             response.header(HttpHeaders.RETRY_AFTER, Long.toString(failure.retryAfter));
+        }
+        if (failure.status == HttpStatus.UNAUTHORIZED) {
+            response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        }
+        if (failure.status == HttpStatus.GONE) {
+            response.cacheControl(CacheControl.noStore());
         }
         return response.body(new ApiError(failure.error));
     }

@@ -1,11 +1,16 @@
 package com.example.shortener;
 
+import com.example.shortener.service.FileUtcClock;
 import com.zaxxer.hikari.HikariDataSource;
+import java.nio.file.Path;
+import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DataSourceProperties.class)
@@ -32,5 +37,21 @@ public class ShortenerConfiguration {
         // PostgreSQL applies this timeout separately to each lock acquisition.
         pool.setConnectionInitSql("SET lock_timeout = " + lockTimeoutMs);
         return pool;
+    }
+
+    @Bean
+    public Clock utcClock(Environment environment, @Value("${SHORTENER_TEST_CLOCK_FILE:}") String clockFile) {
+        if (!environment.acceptsProfiles(Profiles.of("expiration-test"))) {
+            if (!clockFile.isEmpty()) {
+                throw new IllegalArgumentException("SHORTENER_TEST_CLOCK_FILE requires the expiration-test profile");
+            }
+            return Clock.systemUTC();
+        }
+        if (clockFile.isEmpty()) {
+            throw new IllegalArgumentException("SHORTENER_TEST_CLOCK_FILE is required in the expiration-test profile");
+        }
+        Clock clock = new FileUtcClock(Path.of(clockFile));
+        clock.instant();
+        return clock;
     }
 }
