@@ -28,7 +28,8 @@ Use simple stable task IDs. Keep unchanged tasks word-for-word when revising a p
 only tasks actually affected by new decisions. Dependencies are IDs. Avoid ownership overlaps.
 List exact relative filenames, never globs. Implementation owns src/main/ and pom.xml, acceptance
 owns src/test/ and acceptance/, documentation owns docs/service.md. Prefer a few small tasks.
-Read the existing database configuration (SHORTENER_DB supplies the SQLite path).
+Read the PostgreSQL datasource configuration and committed HTTP checks. Each validation suite receives a fresh
+PostgreSQL database via SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD.
 The validator runs ./mvnw clean verify and Python stdlib unittest in acceptance/test_*.py.
 For HTTP acceptance launch java -jar using URLSHORTENER_JAR and temporary URLSHORTENER_TEST_DIR.
 Consider the supplied decisions when revising. Respond in the required JSON format."""
@@ -39,8 +40,10 @@ for each changed file in files, or null for a deletion. Include no unchanged fil
 orchestrator applies these edits, builds, tests and records the outcome. Preserve unrelated
 behavior. Use only exact paths from the assignment. Use only local project context.
 The 'prerequisites' summaries refer to files already present in your checkout.
-The Maven project is at its root, and SHORTENER_DB supplies its SQLite path. HTTP acceptance uses Python unittest under acceptance/ and
-the URLSHORTENER_JAR and URLSHORTENER_TEST_DIR environment variables."""
+The Maven project is at its root. Validation supplies a disposable PostgreSQL database via the standard
+SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD variables.
+Use the supplied database for JUnit and HTTP tests. HTTP acceptance uses Python unittest under acceptance/,
+psql with libpq environment variables, URLSHORTENER_JAR and URLSHORTENER_TEST_DIR."""
 
 
 BASELINE_TESTS = """

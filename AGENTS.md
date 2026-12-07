@@ -13,11 +13,11 @@ Build one independently runnable Spring Boot service. Use constructor injection 
 - `repository` contains both `ShortLinkRepository` and `JdbcShortLinkRepository`. Keep SQL in the JDBC implementation.
 - `model` contains all Java records, including `ShortLink`, request and response records, and any internal value records. Keep these types independent of Spring and JDBC.
 
-Use Spring component discovery and constructor injection for application-owned services and repositories. In `ShortenerConfiguration`, keep the explicit `DataSource` bean that configures the SQLite connection pool. Keep random code generation and monotonic time replaceable in unit tests.
+Use Spring component discovery and constructor injection for application-owned services and repositories. In `ShortenerConfiguration`, keep the explicit `dataSource()` bean for the PostgreSQL connection pool. Bind the standard Spring Boot datasource properties and configure a finite PostgreSQL lock wait on every physical connection. Keep random code generation and monotonic time replaceable in unit tests.
 
 Return named Java records for the create and analytics responses so a reader can see each public field in one place. Keep the endpoint methods short enough to follow from request to service call to response. Use a shared error mapping when several endpoints handle the same failure.
 
-Use the Maven Wrapper for builds and JUnit for Java tests. Exercise service rules with a fake repository and persistence with real SQLite. Test the packaged service through its HTTP interface. Use temporary directories for test data.
+Use the Maven Wrapper for builds and JUnit for Java tests. Exercise service rules with a fake repository and persistence with real PostgreSQL. Use the disposable database supplied by validation for JDBC and packaged HTTP tests. Each test owns its rows or schema.
 
 ## Design and evidence
 

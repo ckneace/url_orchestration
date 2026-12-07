@@ -1,14 +1,14 @@
-"""Operator-owned HTTP checks for a generated JAR and a disposable SQLite file."""
+"""Operator-owned HTTP checks for a generated JAR and a disposable PostgreSQL database."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 import http.client
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import socketserver
-import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -19,40 +19,77 @@ from urllib.parse import urlsplit
 
 HOST = "127.0.0.1"
 CREATE_PATH = "/api/urls"
-BUSY_TIMEOUT_MS = 250
+LOCK_TIMEOUT_MS = 250
 SCHEDULING_MARGIN_SECONDS = 2
 
 
-def stored_rows(connection):
-    # Compare committed data without depending on generated table or column names.
-    return sorted(line for line in connection.iterdump() if line.startswith("INSERT INTO "))
+PSQL = ["psql", "-X", "--no-password", "-qAt", "-v", "ON_ERROR_STOP=1"]
+
+
+def require_test_database():
+    database = os.environ.get("SHORTENER_TEST_DATABASE")
+    host = os.environ.get("PGHOST")
+    port = os.environ.get("PGPORT")
+    expected_url = f"jdbc:postgresql://{host}:{port}/{database}"
+    if (not database or database != os.environ.get("PGDATABASE") or not port
+            or host != HOST or os.environ.get("PGHOSTADDR", HOST) != HOST
+            or os.environ.get("SPRING_DATASOURCE_URL") != expected_url):
+        raise RuntimeError("Run acceptance through validation with an isolated PostgreSQL test database")
+
+
+def stored_rows():
+    result = subprocess.run(
+        [*PSQL, "-c", "SELECT row_to_json(s) FROM public.short_links AS s ORDER BY code"],
+        check=True, stdout=subprocess.PIPE, text=True, timeout=10,
+    )
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+@contextmanager
+def block_writes():
+    # SHARE conflicts with INSERT and UPDATE. Keep one psql session in its transaction.
+    take_lock = "BEGIN; SET LOCAL lock_timeout = '5s'; LOCK TABLE public.short_links IN SHARE MODE"
+    with subprocess.Popen([*PSQL, "-c", take_lock, "-c", "SELECT 'locked'", "-f", "-"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as blocker:
+        try:
+            readable, _, _ = select.select([blocker.stdout], [], [], 10)
+            if not readable or blocker.stdout.readline().strip() != "locked":
+                raise RuntimeError("Could not acquire the test database lock")
+            yield
+        finally:
+            # EOF ends the session and rolls back the transaction, releasing the lock.
+            blocker.stdin.close()
+            try:
+                blocker.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                blocker.kill()
+                blocker.wait()
+                raise
 
 
 class GreenfieldContract(unittest.TestCase):
     def setUp(self):
+        require_test_database()
         self.jar = Path(os.environ["URLSHORTENER_JAR"]).resolve(strict=True)
         directory = tempfile.TemporaryDirectory(dir=os.environ["URLSHORTENER_TEST_DIR"])
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
-        self.database = self.directory / "shortener.db"
         with socket.socket() as listener:
             listener.bind((HOST, 0))
             self.port = listener.getsockname()[1]
         self.origin = f"http://localhost:{self.port}"
         self.process = None
         self.addCleanup(self.stop_service)
-        self.start_service()
 
-    def start_service(self):
+    def start_service(self, lock_timeout_ms=None):
         env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("SHORTENER_")},
             "SERVER_ADDRESS": HOST,
             "SERVER_PORT": str(self.port),
-            "SHORTENER_DB": str(self.database),
             "SHORTENER_PUBLIC_BASE_URL": self.origin,
-            "SHORTENER_BUSY_TIMEOUT_MS": str(BUSY_TIMEOUT_MS),
         }
-        env.pop("SPRING_DATASOURCE_URL", None)
+        if lock_timeout_ms is not None:
+            env["SHORTENER_LOCK_TIMEOUT_MS"] = str(lock_timeout_ms)
         log = self.directory / "service.log"
         with log.open("ab") as output:
             self.process = subprocess.Popen(
@@ -123,6 +160,7 @@ class GreenfieldContract(unittest.TestCase):
         self.assertIn("no-store", [directive.strip() for directive in directives])
 
     def test_returned_short_url_and_click_semantics(self):
+        self.start_service()
         contacted = threading.Event()
 
         class Destination(socketserver.BaseRequestHandler):
@@ -154,6 +192,7 @@ class GreenfieldContract(unittest.TestCase):
                 thread.join()
 
     def test_concurrent_redirects_survive_restart(self):
+        self.start_service()
         destination = "https://example.invalid/article?edition=1#top"
         code = self.create(destination)["code"]
         path = f"/{code}"
@@ -168,28 +207,26 @@ class GreenfieldContract(unittest.TestCase):
         self.assertEqual(self.count(code), starting_count + 32)
 
     def test_writer_contention_preserves_data_then_recovers(self):
+        self.start_service(lock_timeout_ms=LOCK_TIMEOUT_MS)
         original_url = "https://example.invalid/original"
         next_url = "https://example.invalid/next"
         code = self.create(original_url)["code"]
         path = f"/{code}"
         initial_count = self.count(code)
-        with closing(sqlite3.connect(self.database.as_uri() + "?mode=rw", uri=True)) as writer:
-            before = stored_rows(writer)
-            self.assertTrue(before, "The control link must be committed in the configured database")
-            writer.execute("BEGIN IMMEDIATE")
-            try:
-                for operation, send in (("create", lambda: self.post_url(next_url)),
-                                        ("redirect", lambda: self.request("GET", path))):
-                    with self.subTest(operation=operation):
-                        started = time.monotonic()
-                        reply = send()
-                        elapsed = time.monotonic() - started
-                        self.assert_error(reply, 503)
-                        self.assertIsNone(reply[1].get("Location"))
-                        self.assertLessEqual(elapsed, BUSY_TIMEOUT_MS / 1000 + SCHEDULING_MARGIN_SECONDS)
-            finally:
-                writer.rollback()
-            self.assertEqual(stored_rows(writer), before)
+        before = stored_rows()
+        self.assertIn((code, original_url, initial_count),
+                      [(row["code"], row["destination"], row["redirect_count"]) for row in before])
+        with block_writes():
+            for operation, send in (("create", lambda: self.post_url(next_url)),
+                                    ("redirect", lambda: self.request("GET", path))):
+                with self.subTest(operation=operation):
+                    started = time.monotonic()
+                    reply = send()
+                    elapsed = time.monotonic() - started
+                    self.assert_error(reply, 503)
+                    self.assertIsNone(reply[1].get("Location"))
+                    self.assertLessEqual(elapsed, LOCK_TIMEOUT_MS / 1000 + SCHEDULING_MARGIN_SECONDS)
+        self.assertEqual(stored_rows(), before)
         self.assertEqual(self.count(code), initial_count)
         recovered = self.create(next_url)
         self.assertEqual(self.count(recovered["code"]), 0)
@@ -197,15 +234,15 @@ class GreenfieldContract(unittest.TestCase):
         self.assertEqual(self.count(code), initial_count + 1)
 
     def test_invalid_create_requests_leave_no_row(self):
+        self.start_service()
         self.create("https://example.invalid/control")
-        with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as database:
-            before = stored_rows(database)
-            bodies = [
-                ("text/plain", '{"url":"https://example.invalid/a"}', 415),
-                ("application/json", '{"url":"https://example.invalid/a","url":"https://example.invalid/b"}', 400),
-            ]
-            for media_type, body, status in bodies:
-                with self.subTest(media_type=media_type):
-                    reply = self.request("POST", CREATE_PATH, body, {"Content-Type": media_type})
-                    self.assert_error(reply, status)
-                    self.assertEqual(stored_rows(database), before)
+        before = stored_rows()
+        bodies = [
+            ("text/plain", '{"url":"https://example.invalid/a"}', 415),
+            ("application/json", '{"url":"https://example.invalid/a","url":"https://example.invalid/b"}', 400),
+        ]
+        for media_type, body, status in bodies:
+            with self.subTest(media_type=media_type):
+                reply = self.request("POST", CREATE_PATH, body, {"Content-Type": media_type})
+                self.assert_error(reply, status)
+                self.assertEqual(stored_rows(), before)

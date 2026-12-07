@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .postgres import postgres_cluster
+
 
 def _requires_baseline(suite: Path) -> bool:
     for path in suite.glob("test_*.py"):
@@ -75,9 +77,7 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
         run(f"{label}-checkout", ["git", "checkout", "--quiet", "--detach", revision], project)
 
     def junit(project, label, phase):
-        db = work / f"{label}.db"
-        env = {**os.environ, "SHORTENER_DB": str(db)}
-        env.pop("SPRING_DATASOURCE_URL", None)
+        env = database_env(label)
         run(label, ["./mvnw", "-B", "-ntp", "-DfailIfNoTests=true", "clean", phase], project, env)
         executed = 0
         for xml in (project / "target/surefire-reports").glob("TEST-*.xml"):
@@ -87,12 +87,11 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
             raise ValueError(f"{label} did not execute any JUnit tests")
         checks[label] = executed
 
-    def acceptance(suite, label, env):
+    def acceptance(suite, label, jars):
         data = work / label
         data.mkdir()
-        env = {**env, "URLSHORTENER_TEST_DIR": str(data), "PYTHONDONTWRITEBYTECODE": "1",
-               "SHORTENER_DB": str(data / "shortener.db")}
-        env.pop("SPRING_DATASOURCE_URL", None)
+        env = {**database_env(label), **jars, "URLSHORTENER_TEST_DIR": str(data),
+               "PYTHONDONTWRITEBYTECODE": "1"}
         output = run(label, [sys.executable, "-m", "unittest", "discover", "-v",
                              "-s", str(suite), "-p", "test_*.py"], data, env)
         tests = re.search(r"^Ran (\d+) tests? in ", output, re.MULTILINE)
@@ -105,15 +104,14 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
         checks[label] = executed
 
     try:
-        with tempfile.TemporaryDirectory(prefix="shortener-verify-") as directory:
+        with (tempfile.TemporaryDirectory(prefix="shortener-verify-") as directory,
+              postgres_cluster(Path(directory)) as database_env):
             work = Path(directory)
             junit(checkout, "candidate-junit", "verify")
             suite = checkout / "acceptance"
             if not list(suite.glob("test_*.py")):
                 raise ValueError("Expected an executable HTTP suite in acceptance/test_*.py")
-            env = os.environ.copy()
-            env.pop("URLSHORTENER_BASELINE_JAR", None)
-            env["URLSHORTENER_JAR"] = str(_jar(checkout))
+            jars = {"URLSHORTENER_JAR": str(_jar(checkout))}
             needs_baseline = _requires_baseline(suite)
             if needs_baseline and not baseline_revision:
                 raise ValueError("These acceptance tests require a baseline Git revision")
@@ -121,8 +119,9 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                 old = work / "baseline"
                 clone(old, baseline_revision, "baseline")
                 if needs_baseline or _requires_baseline(old / "acceptance"):
-                    run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"], old)
-                    env["URLSHORTENER_BASELINE_JAR"] = str(_jar(old))
+                    run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"],
+                        old, database_env("baseline-package"))
+                    jars["URLSHORTENER_BASELINE_JAR"] = str(_jar(old))
                 if (old / "src/test/java").is_dir():
                     regression = work / "regression"
                     clone(regression, "HEAD", "regression")
@@ -132,9 +131,10 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                     shutil.copytree(old / "src/test", tests)
                     junit(regression, "original-junit", "test")
                 if list((old / "acceptance").glob("test_*.py")):
-                    acceptance(old / "acceptance", "original-http", env)
-            acceptance(suite, "candidate-http", env)
+                    acceptance(old / "acceptance", "original-http", jars)
+            acceptance(suite, "candidate-http", jars)
             result.update(ok=True, output="All build and acceptance checks passed.")
-    except (OSError, ValueError, SyntaxError, ET.ParseError) as exc:
+    except (OSError, ValueError, SyntaxError, ET.ParseError, subprocess.TimeoutExpired) as exc:
+        result["ok"] = False
         result["output"] = str(exc)
     return result

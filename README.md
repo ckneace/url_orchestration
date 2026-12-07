@@ -4,7 +4,7 @@ This project starts with the Maven build configuration, a Python workflow and a 
 
 ## Set up
 
-Use Python 3.11+ with venv, Git, Java 21, and the OpenAI Codex CLI signed into an authorized account. Set JAVA_HOME to a Java 21 JDK if your shell defaults to another version. The Maven Wrapper downloads Maven and project dependencies on first use. The operator CLI uses POSIX file locking.
+Use Python 3.11+ with venv, Git, Java 21, and the OpenAI Codex CLI signed into an authorized account. Set JAVA_HOME to a Java 21 JDK if your shell defaults to another version. Application validation also requires local PostgreSQL server and client tools, including `initdb`, `pg_ctl` and `psql`. On macOS, Homebrew provides them in `postgresql@17`. The Maven Wrapper downloads Maven and project dependencies on first use. The operator CLI uses POSIX file locking.
 
 ```sh
 python3 -m venv .venv
@@ -14,7 +14,7 @@ python3 -m venv .venv
 
 The workflow looks for `codex` on PATH, then tries the CLI bundled with ChatGPT for macOS in `/Applications`. If neither is available, design approval stays pending while you set up the CLI.
 
-Pytest exercises the Python workflow. During validation, the runner uses `unittest` to execute the baseline's HTTP tests against the generated JAR, then runs the candidate's HTTP suite. Both use disposable databases.
+Pytest exercises the Python workflow. During validation, the runner uses `unittest` to execute the baseline's HTTP tests against the generated JAR, then runs the candidate's HTTP suite. Validation starts a private PostgreSQL server and creates separate disposable databases for the JUnit and HTTP suites. You can start and review a plan without running a database server.
 
 ## Run and review
 
@@ -54,16 +54,18 @@ On a planner or provider interruption, fix the reported issue and retry the same
 
 ## Run the reviewed application
 
-After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. Promotion advances `main` to that SHA. Build and launch from the promoted project root. The generated docs/service.md describes the agreed HTTP contract.
+After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. Promotion advances `main` to that SHA. Launch from the promoted project root with a PostgreSQL database owned by the service role. The local defaults are database `shortener` and role `shortener`. Set the connection details for your installation. Supply `SPRING_DATASOURCE_PASSWORD` through your environment or secret store. The generated docs/service.md describes the agreed HTTP contract.
 
 ```sh
-./mvnw clean verify
-SHORTENER_DB="$PWD/shortener.db" java -jar target/shortener-0.1.0-SNAPSHOT.jar
+./mvnw -DskipTests package
+export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/shortener
+export SPRING_DATASOURCE_USERNAME=shortener
+java -jar target/shortener-0.1.0-SNAPSHOT.jar
 ```
 
 ## Architecture and evidence
 
-- **Application.** Controllers map HTTP to service operations. The domain uses plain Java. Services depend on a repository interface, and the JDBC repository owns SQLite operations. JUnit covers the domain and persistence. The acceptance suite starts a packaged service and sends HTTP requests.
+- **Application.** Controllers map HTTP to service operations. The domain uses plain Java. Services depend on a repository interface, and the JDBC repository owns PostgreSQL operations. JUnit covers the domain and persistence. The acceptance suite starts a packaged service and sends HTTP requests.
 - **Workflow.** orchestration/graph.py wires the planner, clarification, design review, task dispatch, validation, repair and release review. nodes.py checks dependencies and joins each parallel wave. A changed decision produces a new plan revision, records stale approvals and rebuilds affected work. LangGraph SQLite checkpoints retain the run across processes.
 - **Coding runtime.** Every role calls the Codex subprocess adapter. The planner inspects a scoped Git snapshot of the selected revision. Workers return proposed file contents from read-only snapshots. Python verifies ownership, artifact digests and original file hashes before committing a wave in the isolated run checkout.
 - **Validation.** Python runs the Maven Wrapper and HTTP suites and records exit codes, logs and executed-test counts. For migration checks, the acceptance worker can request the exact baseline executable. The test must create data with the old executable and exercise a disposable database copy with the candidate. Git rollback restores the isolated source checkout. Database restoration uses a separate pristine database copy.
