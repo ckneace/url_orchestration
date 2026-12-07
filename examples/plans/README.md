@@ -1,6 +1,8 @@
-# Workflow scenarios
+# Engineering summary and workflow scenarios
 
 Each plan records the API, schema, task dependencies, file ownership and acceptance checks reviewed before implementation. The release gate is a separate human decision on a tested Git revision.
+
+The three released scenarios produced a Spring Boot service backed by PostgreSQL and a React client for manual testing. The Python graph plans from the selected code revision, dispatches independent assignments together, joins their results, and runs the build and HTTP checks against real databases. Operators review the API and schema before implementation and the exact tested commit before release. The graph allows one repair after a failed validation. A second failure restores the run checkout to its starting revision. [Workflow and setup](../../README.md) · [Recorded decisions, checks and release revisions](execution.json)
 
 ## Greenfield — build the shortener
 
@@ -20,4 +22,22 @@ The planner asked what someone needed to learn beyond the lifetime count. The op
 
 Implementation and acceptance tests ran in parallel at baseline `1d4361a` and were integrated at `8f25551`. Documentation followed both tasks. The validation contract covers concurrent redirects, the UTC day boundary, rollback of both counters on a failed write, and upgrades from the earlier service versions.
 
-Validation on the implemented feature commit passed 19 candidate JUnit tests and 24 candidate HTTP tests. The regression runs passed 19 JUnit and 17 HTTP checks against the new implementation. The original expiration release also passed its 19 JUnit and 17 HTTP checks. The two migration suites used distinct v1 and v2 binaries. In the concurrency check, 32 requests from eight workers all returned a redirect and both counters remained at 32 after restart. A preliminary check caught a test fixture that expected the new table in the older database. The corrected fixture checks each schema against its own release. The combined application and frontend have a separate human release gate. [Execution records for all three scenarios](execution.json)
+The integrated release candidate passed 19 candidate JUnit tests and 24 candidate HTTP tests. The regression runs passed 19 JUnit and 17 HTTP checks against the new implementation. The original expiration release also passed its 19 JUnit and 17 HTTP checks. The two migration suites used distinct v1 and v2 binaries. In the concurrency check, 32 requests from eight workers all returned a redirect and both counters remained at 32 after restart. A preliminary check caught a fixture that expected the new table in the older database. The corrected fixture checks each schema against its own release.
+
+A Chrome check against the packaged application recorded one analytics GET per click. The lifetime total and all seven displayed daily counts were initially zero. After an actual `302`, the lifetime total and today's bucket both became one and the earlier six remained zero. Both sets of rows matched their API response. The operator approved the integrated service and client at commit `e207687`. [Release evidence and browser observations](execution.json)
+
+## Design trade-offs and operating limits
+
+The existing analytics endpoint serves both counts in one database snapshot, so a caller can display consistent values with one request. A live redirect increments the lifetime counter and one UTC day in a single transaction. That choice makes a storage failure recoverable without a partial increment, but redirects and expiration changes contend on the same parent row for a popular code. The counter records the committed redirect before the HTTP response is sent. Destination visits are outside the service’s observation.
+
+The seven-day display includes today, so today's bucket is partial until UTC midnight. Historical totals survive an upgrade, but earlier software stored no per-redirect dates. A zero for a pre-upgrade day means zero recorded daily counts. Operational deployment assumes a configured PostgreSQL instance, a trusted public origin, appropriate migration privileges, and a TLS-protected edge for operator API access. These checks exercised one local PostgreSQL deployment with up to eight concurrent workers in the cited analytics test. Sustained throughput and service availability remain unmeasured. [Service contract and recovery procedure](https://github.com/ckneace/url_orchestration/blob/e207687eda7a19d2eee5eef3a6a37a71873d1b83/docs/service.md)
+
+## Observed workflow metrics
+
+| Run cohort | Released / terminal | Retried / validated | Verified Git rollbacks / terminal | Mean repair to green | Mean start to terminal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Three final scenario runs | 3/3 | 1/3 | 0/3 | 211.638 s (1 recovery) | 1,806.568 s (3 runs) |
+| Earlier failed expiration attempt | 0/1 | 1/1 | 1/1 | No successful recovery | 1,922.232 s (1 run) |
+| All recorded attempts | 3/4 | 2/4 | 1/4 | 211.638 s (1 recovery) | 1,835.484 s (4 runs) |
+
+The earlier expiration attempt exhausted its repair and the graph verified its Git rollback. Both expiration attempts reused the same run ID with different start times. Retry frequency counts runs that entered repair after reaching validation. Repair to green measures elapsed time from repair start to a passing validation. End-to-end latency includes planning, implementation, testing and time awaiting human decisions. These observations describe the recorded local runs. A fresh checkout accumulates its own measurements as it runs the workflow. [Metrics implementation](../../orchestration/metrics.py)
