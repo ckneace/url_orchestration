@@ -10,6 +10,8 @@ This workflow builds and extends a Spring Boot URL shortener. The planner reads 
 
 All three branches carry the current Python workflow, engineering instructions and requirements. The tags `v1-greenfield` and `v2-expiration` identify the exact tested release commits. Updating workflow files can move a branch past its release tag while preserving the same application.
 
+Read the [three approved scenario plans and execution results](examples/plans/README.md).
+
 ## Set up
 
 Use Python 3.11+ with venv, Git, Java 21, and the OpenAI Codex CLI signed into an authorized account. Set JAVA_HOME to a Java 21 JDK if your shell defaults to another version. Application validation also requires local PostgreSQL server and client tools, including `initdb`, `pg_ctl` and `psql`. On macOS, Homebrew provides them in `postgresql@17`. The Maven Wrapper downloads Maven and project dependencies on first use. The operator CLI uses POSIX file locking.
