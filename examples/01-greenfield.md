@@ -4,8 +4,9 @@
 
 ## HTTP and storage
 
-- `POST /api/urls` creates a link and returns 201. Accept an absolute HTTP or HTTPS URL with a host and no embedded username or password. Store it without contacting the destination. Limit the URL to 2,048 UTF-8 bytes and the JSON body to 8 KiB. Return 400 for an invalid URL and 413 for an oversized body, including a streamed body.
-- `GET /{code}` returns 302 with the stored URL in Location, or 404 for a missing code. `GET /api/urls/{code}/analytics` returns the total successful redirects. Only a successful redirect increments the count. Use an atomic SQLite update and a file-backed database.
+- `POST /api/urls` creates a link and returns 201 after insertion commits. Accept an absolute HTTP or HTTPS URL with a host and no embedded username or password. Store it without contacting the destination. Limit the URL to 2,048 UTF-8 bytes and the JSON body to 8 KiB. Missing, malformed, unsupported and overlong URL values return 400. An oversized body returns 413, including a streamed body.
+- `GET /{code}` atomically increments the stored count in SQL (e.g. `redirect_count = redirect_count + 1`). After the increment commits, return 302 with the destination in `Location` and `Cache-Control: no-store` so repeated visits reach the counter. A missing code returns 404. `GET /api/urls/{code}/analytics` reports committed redirects issued by the service. Reading analytics leaves the count unchanged. Use file-backed SQLite.
+- Give SQLite writes a finite, documented busy timeout on each pooled connection. If writer contention prevents a create or redirect from committing, return 503 with a short JSON error. A failed create adds no row. A failed redirect has no `Location` and adds no count. Keep unrelated storage faults distinguishable from contention. Document what the lock wait covers and any separate limit on acquiring a connection.
 - Use parameterized SQL. Keep submitted URLs and request bodies out of application logs. Return short JSON errors and keep stack traces and database details server-side.
 
 ## Base62 codes
@@ -20,7 +21,8 @@ Charge attempts before database access, including invalid requests for these rou
 
 ## Acceptance checks
 
-- Exercise all three endpoints over HTTP. Send concurrent redirects, verify exact counts, then restart against the same SQLite file and check the links and counts again.
+- Exercise all three endpoints over HTTP. With enough read quota for the test, record a link's starting count and send a known number of concurrent GETs for that code. For every request assert 302, the original `Location` and the `no-store` directive, with redirect following disabled. Verify the final count equals the starting count plus the number of requests, including after restarting on the same SQLite file.
+- Hold a write transaction open on a second connection to the disposable SQLite file. Exercise both create and redirect over HTTP while the lock is held past the configured wait. Check bounded completion with a stated scheduling margin, 503, no Location, and unchanged rows and counts. Release the lock, repeat both operations, and verify 201, 302 and exactly one new increment. Keep quotas high enough to exercise the database on each request.
 - Check the code length and alphabet. Use controlled inputs to verify bounded collision retries and exhaustion. Verify that codes differing only by case can identify separate rows.
 - With a controllable clock, verify the burst, concurrent claims for the last token, refill, client and route-group isolation, and bounded client tracking. Over HTTP, use small test limits, exhaust a bucket, and verify 429, Retry-After and unchanged persisted state. Changing forwarded-IP headers must leave the limit effective.
 - Exercise input-size boundaries and invalid destinations. Confirm the service issues no outbound request when storing the destination and that error responses disclose no internals.

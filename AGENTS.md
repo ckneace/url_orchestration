@@ -8,6 +8,16 @@ Build one independently runnable Spring Boot service. Use constructor injection.
 
 Use the Maven Wrapper for builds and JUnit for Java tests. Exercise service rules with a fake repository and persistence with real SQLite. Test the packaged service through its HTTP interface. Use temporary directories for test data.
 
+## Design and evidence
+
+For each operation that changes durable state, identify the invariant, the database operation or transaction that protects it, and the point at which the client can receive success. Specify the HTTP response and the allowed state change if storage refuses the operation. Use a database constraint or atomic statement when it directly expresses the rule.
+
+Bound waits and retries, and state what each limit covers. Map expected storage failures to stable public responses at the application boundary. Keep unexpected failures diagnosable with a safe error category. Request diagnostics should use the route template, status and elapsed time. Omit destinations, bodies and raw database messages.
+
+Test concurrency through the packaged API. Check every response and the resulting persisted state. For a failure guarantee, force the condition on disposable resources, observe the HTTP response and database state, then clear the condition and prove recovery. Report the sample size and conditions alongside results.
+
+For brownfield work, trace the current request path, schema and tests at the selected baseline. Preserve behavior that callers rely on. Keep released migration steps intact and verify an upgrade on a copy of a database populated by the old executable.
+
 ## Workflow
 
 Keep orchestration in Python. The graph owns review and dependency decisions, Python runs validation commands, and the coding adapter invokes Codex. Keep the current requirement, approval records and validation evidence under the operator's control. Review designs, material changes and release candidates at their recorded revisions. Use pytest for deterministic workflow tests.
