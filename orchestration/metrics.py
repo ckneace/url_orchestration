@@ -32,12 +32,12 @@ def metrics(root: Path):
         if state.get("status") in {"released", "rejected", "failed"}:
             terminal += 1
             released += int(state["status"] == "released")
+            rolled_back += int(any(e["event"] == "rollback" and e.get("ok") for e in events))
             if events:
                 latencies.append((at(events[-1]["at"]) - at(read(path)["started_at"])).total_seconds())
         if any(e["event"] == "validated" for e in events):
             validated += 1
             retried += int(any(e["event"] == "repair_started" for e in events))
-        rolled_back += int(any(e["event"] == "rollback" and e.get("ok") for e in events))
         start = None
         for e in events:
             if e["event"] == "repair_started":

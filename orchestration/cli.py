@@ -15,6 +15,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from .codex import codex_executable
 from .graph import build_graph
 from .metrics import metrics
 from .runtime import Runtime
@@ -111,6 +112,9 @@ def report(directory, meta, snapshot):
         print(json.dumps(state.get("events", [])[-2:], indent=2))
     elif status == "released":
         print(f"Reviewed branch: codex/reviewed/{meta['run_id']}")
+    elif snapshot.next:
+        print(f"Pending step: {', '.join(snapshot.next)}")
+        print(command_line("retry", meta["run_id"]))
     return status
 
 
@@ -151,6 +155,8 @@ def main():
             allowed = {"answer"} if gate["kind"] == "clarification" else {"approve", "revise", "reject"}
             if args.action not in allowed or (args.action in {"answer", "revise"} and not args.message.strip()):
                 raise ValueError("Supply a valid decision and text for an answer or revision.")
+            if gate["kind"] == "design" and args.action == "approve":
+                codex_executable()  # Keep the review pending if workers cannot launch.
             value = Command(resume=dict(action=args.action, revision=args.revision, message=args.message))
         elif args.command == "start" or (args.command == "retry" and not snapshot.values):
             value = initial

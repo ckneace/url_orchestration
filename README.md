@@ -9,9 +9,10 @@ Use Python 3.11+ with venv, Git, Java 21, and the OpenAI Codex CLI signed into a
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-codex login status
 .venv/bin/python -m pytest -q
 ```
+
+The workflow looks for `codex` on PATH, then tries the CLI bundled with ChatGPT for macOS in `/Applications`. If neither is available, design approval stays pending while you set up the CLI.
 
 ## Run and review
 

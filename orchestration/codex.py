@@ -2,9 +2,22 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+MACOS_BUNDLED_CODEX = Path(
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+)
+
+
+def codex_executable() -> str:
+    executable = shutil.which("codex") or shutil.which(str(MACOS_BUNDLED_CODEX))
+    if not executable:
+        raise FileNotFoundError("Codex CLI is unavailable. Add the installed codex executable to PATH.")
+    return executable
 
 
 def record(path: Path, value: object) -> None:
@@ -30,6 +43,7 @@ class Codex:
         ]
         call = {**context, "started_at": timestamp(), "provider": "openai", "argv": argv}
         try:
+            argv[0] = codex_executable()
             with (evidence / "events.jsonl").open("w") as events, (evidence / "stderr.log").open("w") as errors:
                 process = subprocess.run(argv, cwd=checkout, input=prompt, text=True,
                                          stdout=events, stderr=errors, timeout=1200)

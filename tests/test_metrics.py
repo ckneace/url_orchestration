@@ -7,10 +7,13 @@ def test_incomplete_runs_and_recovery_denominators(tmp_path):
     live = tmp_path / "waiting"
     live.mkdir()
     (live / "run.json").write_text('{"started_at":"2026-01-01T00:00:00+00:00"}')
+    (live / "state.json").write_text(json.dumps({"status": "working", "events": [
+        {"event": "rollback", "ok": True, "at": "2026-01-01T00:00:05+00:00"}]}))
     report = metrics(tmp_path)
     assert report["unfinished"] == 1
     assert report["release_success_per_terminal_run"]["rate"] is None
     assert report["retry_per_validated_run"]["rate"] is None
+    assert report["verified_rollback_per_terminal_run"]["count"] == 0
     assert report["repair_to_green"]["mean_seconds"] is None
 
     done = tmp_path / "done"
