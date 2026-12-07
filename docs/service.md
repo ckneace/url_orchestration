@@ -2,16 +2,39 @@
 
 ## Public and operator API
 
-Codes are exact and case-sensitive. Public creation, redirects and analytics do not require the operator credential.
+Codes are exact and case-sensitive. Public creation, redirects and analytics require no operator credential.
 
-- `POST /api/urls` takes `application/json` with exactly one string field, `url`. The value must be an absolute HTTP(S) URI with a host and no embedded user information, at most 2,048 bytes as UTF-8. The service stores the submitted string without contacting the destination. After the insert commits, `201 application/json` contains exactly `code`, `url` and `shortUrl`. The new link starts live at count zero with no expiration. Use the exact absolute `shortUrl` returned by the service. Its origin comes from `SHORTENER_PUBLIC_BASE_URL`, not `Host` or forwarding headers.
-- `PATCH /api/urls/{code}` changes only expiration. Require one `Authorization` bearer credential supplied to the service at runtime through `SHORTENER_OPERATOR_TOKEN`. An unset or empty setting disables management and returns `503 management_unavailable`. When configured, missing, malformed, repeated or wrong credentials return `401 unauthorized` with `WWW-Authenticate: Bearer`. The service compares fixed-length credential digests in constant time. Authorization runs before charging the shared POST peer quota, reading the body or looking up the code. Require TLS for remote management at a trusted edge and restrict direct backend access. Loopback HTTP is for disposable validation. Keep credentials out of examples, URLs and logs.
-- PATCH takes `application/json` with exactly one field, `expiresAt`. Use JSON `null` to clear, or a real UTC timestamp in `YYYY-MM-DDTHH:mm:ss[.ffffff]Z`. Years must be 0001–9999. Omit the fraction or supply one to six decimal digits. Offsets other than the literal `Z` form and leap seconds are not accepted. Past instants are valid. Setting again replaces the value, and expired links can be renewed or cleared. After commit, `200 application/json` contains exactly `code` and `expiresAt`. The latter is normalized UTC text preserving the instant, or explicit JSON `null` on clear.
-- Both write endpoints require strict UTF-8 and cap the request body at 8,192 bytes, including streamed input. Malformed or trailing JSON and missing, duplicate, extra or invalid fields are rejected.
-- Live `GET /{code}` returns `302` with the original `Location` and `Cache-Control: no-store` after committing one increment. The original destination's query and fragment are preserved. A query on the short URL does not alter the destination. The count records the committed redirect, regardless of whether the client follows it or the destination responds. At or after expiration, `GET` returns `410 application/json` with exactly `{"error":"expired"}`, `Cache-Control: no-store`, no `Location` and no increment.
-- Public `GET /api/urls/{code}/analytics` returns `200 application/json` with exactly `code` and `redirectCount`, even for an expired link. It never increments. Both GET routes share the read quota and return `404 not_found` on a lookup miss when quota permits. HEAD on either route returns an empty `405` with `Allow: GET`, without incrementing or charging quota.
+- `POST /api/urls` takes `application/json` with exactly one string field, `url`. Supply an absolute HTTP(S) URI with a host, no embedded user information and at most 2,048 bytes as UTF-8. The service stores the submitted string without contacting the destination. Once the insert commits, `201 application/json` contains exactly `code`, `url` and `shortUrl`. The link starts live with a zero lifetime count and no expiration. Use the returned absolute `shortUrl`. Its origin comes from `SHORTENER_PUBLIC_BASE_URL`. The service ignores `Host` and forwarding headers when building it.
+- `PATCH /api/urls/{code}` changes expiration. Send one `Authorization` bearer credential matching `SHORTENER_OPERATOR_TOKEN`. An unset or empty setting disables management and returns `503 management_unavailable`. When configured, missing, malformed, repeated or wrong credentials return `401 unauthorized` with `WWW-Authenticate: Bearer`. The service compares fixed-length credential digests in constant time. Authorization runs before charging the POST peer quota, reading the body or looking up the code. Use TLS for remote management at a trusted edge and restrict direct backend access. Keep credentials out of examples, URLs and logs.
+- PATCH takes `application/json` with exactly one field, `expiresAt`. Use JSON `null` to clear it, or supply a UTC timestamp in `YYYY-MM-DDTHH:mm:ss[.ffffff]Z` with year 0001–9999, an optional fraction of one to six digits and a literal `Z`. Leap seconds are rejected. Past instants are valid. Setting expiration again replaces it, and expired links can be renewed or cleared. After commit, `200 application/json` contains exactly `code` and `expiresAt`, with a normalized UTC timestamp or explicit JSON `null`.
+- Both write endpoints require strict UTF-8 and cap the body at 8,192 bytes, including streamed input. Malformed or trailing JSON and missing, duplicate, extra or invalid fields are rejected.
+- Live `GET /{code}` returns `302` after the lifetime and UTC daily increments commit. The response has the original destination in `Location` and `Cache-Control: no-store`. The destination's query and fragment are preserved. A query on the short URL leaves the destination intact. The count records the committed redirect regardless of whether the client follows it. At or after expiration, GET returns `410 expired` with `Cache-Control: no-store`. Missing, expired, throttled, HEAD and storage-refused redirects increment neither counter.
 
-Application JSON errors contain exactly `{"error":"identifier"}` and no `Location`.
+### Analytics
+
+`GET /api/urls/{code}/analytics` is the sole public analytics endpoint. The exact-case lookup works for expired links. The read samples UTC once and returns seven consecutive dates in ascending order, ending on that UTC date. Gaps are filled with zero. Buckets outside the window are excluded, including future buckets after a clock correction. The lifetime `redirectCount` includes every committed redirect. Redirects from before the daily tracking upgrade contribute only to the lifetime count.
+
+For a read on `2035-06-08` UTC, the following `200 application/json` example shows two pre-upgrade redirects and three tracked redirects in the window. The response has exactly `code`, the integer `redirectCount` and `days`. Each day has exactly an ISO calendar `date` and an integer `redirectCount`.
+
+```json
+{
+  "code": "Abc123Xy",
+  "redirectCount": 5,
+  "days": [
+    {"date": "2035-06-02", "redirectCount": 0},
+    {"date": "2035-06-03", "redirectCount": 0},
+    {"date": "2035-06-04", "redirectCount": 0},
+    {"date": "2035-06-05", "redirectCount": 0},
+    {"date": "2035-06-06", "redirectCount": 0},
+    {"date": "2035-06-07", "redirectCount": 1},
+    {"date": "2035-06-08", "redirectCount": 2}
+  ]
+}
+```
+
+Analytics is read-only. Both GET routes share the peer read quota and charge before lookup, including on misses. HEAD on either route returns an empty `405` with `Allow: GET` before charging quota or accessing storage.
+
+Application errors use `application/json` with exactly `{"error":"identifier"}` and no `Location`.
 
 | Status | Identifier | Condition |
 | --- | --- | --- |
@@ -21,52 +44,66 @@ Application JSON errors contain exactly `{"error":"identifier"}` and no `Locatio
 | 410 | `expired` | Redirect sees an expiration at or before its sampled UTC instant |
 | 413 | `body_too_large` | Write body exceeds 8,192 bytes |
 | 415 | `unsupported_media_type` | Missing or unsupported write media type |
-| 429 | `rate_limited` | Peer quota denial with positive integer `Retry-After` in seconds |
+| 429 | `rate_limited` | Peer quota denial with a positive integer `Retry-After` in seconds |
 | 503 | `management_unavailable` | No operator credential configured |
 | 503 | `storage_busy` | PostgreSQL lock refusal with SQLSTATE `55P03` |
 | 503 | `code_collision_exhausted` | All five create attempts collided |
-| 500 | `internal_error` | Unexpected failure such as a refused child mutation, counter overflow or clock read failure |
+| 500 | `internal_error` | Unexpected failure such as a refused mutation, counter overflow or clock read failure |
 
-Rejected or rolled-back mutations leave durable state intact. A refused redirect write returns `503 storage_busy` or `500 internal_error` with no `Location` or durable increment. Request diagnostics use the route template, status, elapsed milliseconds and a safe category such as `storage_error`. Do not log credentials, destinations, request bodies or raw database messages.
+Storage refusals roll back before the error response. A redirect refused with `55P03` returns `503 storage_busy`. Other unexpected redirect failures return `500 internal_error`. Request diagnostics use the route template, status, elapsed milliseconds and a safe error category where applicable. Keep destinations, credentials, bodies and raw database messages out of request logs.
 
 ## Request paths and database invariants
 
-The Spring Boot application uses component discovery and constructor injection under `com.example.shortener`. `controller` owns HTTP routing, the bounded strict JSON reader, request filtering and shared error mapping. `service` owns use cases, Base62 generation, quotas and the injectable UTC clock. `repository` contains `ShortLinkRepository`, the separate `ExpirationRepository` capability and `JdbcShortLinkRepository`, which owns SQL and transaction boundaries. `model` contains the Java records, including requests, responses and redirect outcomes, independent of Spring and JDBC.
+The Spring Boot service uses component discovery and constructor injection under `com.example.shortener`. `controller` owns HTTP handlers, filters, strict JSON handling and shared error mapping. `service` owns use cases, code generation, peer rate limiting and clock use. `repository` contains `ShortLinkRepository`, `ExpirationRepository` and `JdbcShortLinkRepository`. The JDBC implementation owns SQL and transaction boundaries. `model` contains the service's Java records, including requests, responses and internal values, independent of Spring and JDBC.
 
-- **Create, unchanged from v1.** `ShortLinkController.create` charges quota and reads the request, then calls `ShortLinkService.create`. The service draws eight characters from the ASCII Base62 alphabet and uses `JdbcShortLinkRepository.insert` to write `public.short_links`. The primary key and parameterized `INSERT ... ON CONFLICT (code) DO NOTHING` preserve existing rows on collision. The limit is five attempts including the first. The successful autocommit insert establishes count zero and no child row before `CreateShortLinkResponse` can be returned.
-- **v1 redirect and analytics.** `ShortLinkService.redirect` led to `JdbcShortLinkRepository.incrementAndGetDestination`, an atomic `UPDATE ... SET redirect_count = redirect_count + 1 ... RETURNING destination`. The v1 redirect committed that statement before `302`. `ShortLinkService.analytics` still uses `JdbcShortLinkRepository.find` and a `SELECT`, with no write. Stand-alone legacy constructor paths retain the v1 methods. The legacy controller constructor does not enable PATCH.
-- **Operator PATCH.** `ShortLinkController.updateExpiration` authorizes, charges quota and reads the body before calling `ShortLinkService.updateExpiration` and `JdbcShortLinkRepository.updateExpiration`. A short READ COMMITTED transaction takes `SELECT ... FOR UPDATE` on the exact parent row before any child access, including when there is no child. A miss changes nothing. An upsert or delete leaves the parent destination and counter unchanged. Concurrent successful PATCHes take effect in parent lock order. The transaction must commit before `UpdateExpirationResponse` is returned.
-- **Packaged redirect.** `ShortLinkController.redirect` calls `ShortLinkService.evaluateRedirect` and `JdbcShortLinkRepository.evaluateRedirect`. A separate READ COMMITTED transaction takes the same parent row lock, then reads the child in a fresh statement so it sees the expiration committed by the previous lock holder. The service evaluates the deadline with the injected UTC clock under the lock, once when an expiration must be compared. The repository increments only a live row with an atomic update. An expired or missing link does not increment, and `302` is sent only after commit. The shared lock prevents a decision based on stale expiration, at the cost of serializing PATCH and redirects on a hot code.
+- **Create.** `ShortLinkController.create` charges quota and reads the request, then calls `ShortLinkService.create`. The service generates eight ASCII Base62 characters and calls `JdbcShortLinkRepository.insert`. The parent primary key and `INSERT ... ON CONFLICT (code) DO NOTHING` protect existing rows on collision. The limit is five attempts including the first. The autocommit insert creates only the parent at count zero before the controller can return `201` with `CreateShortLinkResponse`. The packaged `test_returned_short_url_and_click_semantics` exercises the returned URL and redirect path.
+- **Expiration update.** `ShortLinkController.updateExpiration` authorizes, charges quota and reads the body before calling the service. The JDBC repository locks the exact parent row using `SELECT ... FOR UPDATE` in a READ COMMITTED transaction before accessing the expiration child, including when no child exists. The child upsert or delete is the only mutation. Concurrent successful PATCHes take effect in parent lock order. `200` follows commit. A lookup miss or storage refusal leaves durable state intact.
+- **Redirect.** The JDBC repository locks the same parent row in a READ COMMITTED transaction and reads expiration in a fresh statement after acquiring the lock. For a found link, the service samples the injected UTC clock after that read. The same instant drives both the expiry decision and the UTC date. For a live link, the repository increments the parent and uses `INSERT ... ON CONFLICT ... DO UPDATE` to insert a daily count of one or increment the existing bucket. The two writes commit together before `302` or roll back together before an error. The shared parent lock serializes redirects and expiration edits on a hot code.
+- **Analytics.** `ShortLinkController.analytics` calls `ShortLinkService.analyticsWithDays`. The repository uses one parent-anchored SQL statement to read the lifetime count and the bounded daily range in the same snapshot. The parent anchor distinguishes a missing link from one with no buckets. The service fills gaps before returning `ShortLinkAnalyticsResponse`.
 
 ## PostgreSQL schema and startup
 
-The parent `public.short_links` remains exactly as released. It has `code varchar(8) COLLATE "C"` as the primary key with the eight-character ASCII Base62 check, non-null `destination text`, and non-null `redirect_count bigint` with default `0` and a nonnegative check. The frozen HTTP checks assert exactly these three columns. Keeping expiration in a child table preserves that contract and lets every untouched legacy and new link remain live indefinitely. Requiring the runtime operator credential for management keeps the mutation separate from the public API.
+Spring SQL initialization runs the released `schema.sql` and `schema-expiration.sql`, followed by `schema-analytics.sql`. The released scripts stay intact. `public.short_links` keeps its exact-case eight-character ASCII Base62 primary key, non-null `destination text` and non-null `redirect_count bigint` with `DEFAULT 0` and a nonnegative check. Expiration stays in `public.short_link_expirations`. Its `code varchar(8) COLLATE "C"` primary key references the parent with `ON DELETE CASCADE`, and `expires_at timestamp(6) with time zone NOT NULL` stores the expiry instant. No child row means no expiration.
 
-The sole approved DDL addition is `public.short_link_expirations`. Its `code varchar(8) COLLATE "C"` is the primary key and foreign key to `public.short_links(code) ON DELETE CASCADE`. Its `expires_at timestamp(6) with time zone NOT NULL` stores an instant independent of the PostgreSQL session time zone. Neither field has a default. The primary key supplies the sole new index. No child row means no expiration. There is no backfill, data rewrite or change to parent rows.
+The analytics script adds one statement.
 
-Spring runs unchanged `schema.sql` followed by `schema-expiration.sql`, whose only statement is `CREATE TABLE IF NOT EXISTS`. Startup fails on SQL initialization errors. Repeated startup on a compatible schema preserves links, counts and expirations. `IF NOT EXISTS` is not a schema compatibility check. Verify existing definitions before rollout. The migration role needs `CREATE` on `public` and `REFERENCES` on the parent, or equivalent ownership. The runtime use cases need schema access, the existing parent `SELECT`, `INSERT` and `UPDATE` permissions, and child `SELECT`, `INSERT`, `UPDATE` and `DELETE`. Account for the startup SQL when provisioning the startup identity, since initialization runs on application launch. Foreign-key creation needs a lock on the parent table that conflicts with `SHARE`. If PostgreSQL refuses the CREATE statement, it leaves no child table or partial constraints. Run one migrator during the upgrade window.
+```sql
+CREATE TABLE IF NOT EXISTS public.short_link_daily_redirects (
+    code varchar(8) COLLATE "C" NOT NULL REFERENCES public.short_links(code) ON DELETE CASCADE,
+    redirect_date date NOT NULL,
+    redirect_count bigint NOT NULL CHECK (redirect_count > 0),
+    PRIMARY KEY (code, redirect_date)
+);
+```
 
-`ShortenerConfiguration.dataSource()` explicitly binds the standard datasource properties and creates the Hikari pool. `SHORTENER_LOCK_TIMEOUT_MS` is a positive integer, defaults to 5,000 ms and sets PostgreSQL `lock_timeout` on every physical connection. It applies separately to each lock acquisition. Hikari separately limits checkout to 2,000 ms. Neither bounds total request time, and create attempts can encounter multiple waits. PATCH and redirect make zero automatic retries. A refused operation rolls back before its error is returned.
+All three daily columns have no defaults. The composite primary key supplies the sole index on the table, and deleting a parent cascades to its daily rows. The table starts empty. The upgrade preserves existing destinations, lifetime counts and expirations without a backfill or rewrite. Storage grows with distinct active UTC days per link. The seven-day response window does not prune stored buckets.
 
-## Build, launch and quotas
+Run one candidate instance for the initial startup during the upgrade window. The startup role needs `CREATE` on `public` and `REFERENCES` on `public.short_links`, or equivalent ownership. Creating the daily foreign key takes a parent table lock that conflicts with `SHARE`. SQL initialization fails fast before HTTP readiness on refusal. The failed statement leaves no partial daily table or constraints. Clear the blocking transaction or correct the permissions and restart. Startup runs SQL initialization on every launch. Restarting against a compatible schema preserves the data. Verify existing definitions before rollout because `IF NOT EXISTS` checks only for existence.
 
-Use JDK 21 and PostgreSQL. Supply passwords and operator credentials through the runtime environment. Use the disposable datasource for Maven verification, which exercises real database writes. Switch to the intended datasource and public origin before deployment.
+Runtime needs schema access and `SELECT`, `INSERT` and `UPDATE` on both the parent and daily tables. The expiration table requires `SELECT`, `INSERT`, `UPDATE` and `DELETE`.
 
-| Setting | Use |
-| --- | --- |
-| `SPRING_DATASOURCE_URL` | JDBC URL, for example `jdbc:postgresql://127.0.0.1:5432/shortener` |
-| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Connection role and runtime password |
-| `SHORTENER_OPERATOR_TOKEN` | Single management credential. Empty or absent disables PATCH. |
-| `SHORTENER_PUBLIC_BASE_URL` | Client-facing HTTP(S) origin, default `http://127.0.0.1:8080`. An optional port and trailing slash are allowed. |
-| `SERVER_ADDRESS`, `SERVER_PORT` | Bind address and listening port. Use `127.0.0.1` and a disposable port for acceptance launches and configure the public base URL accordingly. |
+`ShortenerConfiguration.dataSource()` binds the standard Spring datasource properties and creates the Hikari pool. A positive `SHORTENER_LOCK_TIMEOUT_MS` sets PostgreSQL `lock_timeout` on every physical connection with a 5,000 ms default per lock acquisition. Hikari limits connection checkout separately to 2,000 ms. These limits impose no whole-request deadline. Create may attempt up to five inserts for collisions. PATCH, redirect and analytics perform zero automatic retries.
+
+## Build, launch and configuration
+
+Use JDK 21 and PostgreSQL. Supply secrets through the runtime environment. Set the datasource variables to the disposable PostgreSQL database before running Maven verification. For deployment, set the intended datasource and public origin before launching the JAR.
 
 ```sh
 ./mvnw clean verify
 java -jar target/shortener-0.1.0-SNAPSHOT.jar
-python3 -m unittest discover -s acceptance -v
 ```
 
-Each instance keeps two in-memory token buckets per connection peer IP. POST and authorized PATCH share the write bucket. Redirect and analytics share the read bucket. Claims occur before body validation or lookup. Unauthorized PATCH and HEAD do not charge. Refill uses a monotonic clock independent of UTC expiry. Quotas reset on restart, and clients behind a proxy share its connection peer quota because forwarding headers are ignored. At peer capacity, new peers are denied if no idle, fully refilled entry can be reclaimed.
+| Setting | Use |
+| --- | --- |
+| `SPRING_DATASOURCE_URL` | PostgreSQL JDBC URL, such as `jdbc:postgresql://127.0.0.1:5432/shortener` |
+| `SPRING_DATASOURCE_USERNAME` | PostgreSQL connection role |
+| `SPRING_DATASOURCE_PASSWORD` | PostgreSQL connection password |
+| `SHORTENER_PUBLIC_BASE_URL` | Client-facing HTTP(S) origin. Defaults to `http://127.0.0.1:8080`. An optional port and trailing slash are allowed. |
+| `SERVER_ADDRESS`, `SERVER_PORT` | HTTP bind address and listening port. Use `127.0.0.1` and a disposable port for local validation, with a corresponding public base URL. |
+| `SHORTENER_OPERATOR_TOKEN` | Single PATCH credential. Empty or absent disables management. |
+| `SHORTENER_LOCK_TIMEOUT_MS` | PostgreSQL lock timeout in milliseconds per acquisition. Defaults to `5000`. |
+
+Each instance keeps two in-memory token buckets per connection peer IP. POST and authorized PATCH share the write bucket. Redirect and analytics share the read bucket. Claims occur before body validation or lookup. Unauthorized PATCH and HEAD do not charge. Refill uses a monotonic time source independent of the UTC clock. Quotas reset on restart. Clients behind a proxy share its connection peer quota because forwarding headers are ignored. At peer capacity, new peers are denied if no idle, fully refilled entry can be reclaimed.
 
 | Positive integer setting | Default |
 | --- | ---: |
@@ -77,49 +114,51 @@ Each instance keeps two in-memory token buckets per connection peer IP. POST and
 | `SHORTENER_MAX_TRACKED_CLIENTS` | 10000 |
 | `SHORTENER_CLIENT_IDLE_SECONDS` | 600 |
 
-Production uses `Clock.systemUTC()`. For disposable validation only, set `SPRING_PROFILES_ACTIVE=expiration-test` and point `SHORTENER_TEST_CLOCK_FILE` to a regular local file containing one UTC instant. The service validates it at startup and reads it with a bounded read at each sample. Write a replacement file alongside it and rename it atomically over the configured path. A missing or invalid file in that profile, or a nonempty override outside the profile, prevents startup. A failed clock read during a redirect returns `internal_error` without an increment.
+Production uses `Clock.systemUTC()`. For disposable testing, set `SPRING_PROFILES_ACTIVE=expiration-test` and point `SHORTENER_TEST_CLOCK_FILE` to a regular local file containing one UTC instant. The service validates the file at startup and uses a bounded read each time it samples. To advance the clock, write a replacement beside the original and rename it atomically over the configured path. A missing or invalid file in that profile, or a nonempty override outside the profile, prevents startup. A failed clock read during redirect or analytics returns `500 internal_error` without a counter change.
 
-## Packaged checks and expected evidence
+## Packaged validation
 
-Use `URLSHORTENER_JAR` for the built candidate, `URLSHORTENER_BASELINE_JAR` for the separately built v1 baseline, and a writable disposable `URLSHORTENER_TEST_DIR`. The shared acceptance database must match `SHORTENER_TEST_DATABASE`, `PGDATABASE` and the JDBC database name. Set matching libpq `PGHOST`, `PGPORT`, `PGUSER` and password settings (`PGPASSWORD` or an appropriate password file). The upgrade fixture pins its libpq settings to the validated loopback endpoint and uses the datasource password. Put `psql`, `pg_dump` and `pg_restore` on `PATH`. Tests use bounded waits and non-following HTTP clients. The upgrade module is marked `BASELINE_REQUIRED = True`. Retain sanitized output with responses, persisted state, sample sizes and elapsed times. These are expected checks, not observed results.
+Point `URLSHORTENER_JAR` to the built candidate and `URLSHORTENER_TEST_DIR` to a writable disposable directory. Set the standard Spring datasource variables and the corresponding libpq `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and password settings (`PGPASSWORD` or a password file). `SHORTENER_TEST_DATABASE`, `PGDATABASE` and the JDBC database name must match. The upgrade fixture pins libpq to the validated `127.0.0.1` endpoint and uses the datasource password. Put `psql`, `pg_dump` and `pg_restore` on `PATH`.
 
-| Source | Named checks and guarantees |
+Both upgrade modules declare `BASELINE_REQUIRED = True`. Build their baseline JARs separately from the indicated revisions and point the shell variables used below to those artifacts. Give each module a disposable role with database creation rights or a distinct set of fresh, empty databases through `SHORTENER_UPGRADE_SOURCE_DB`, `SHORTENER_UPGRADE_SUCCESS_DB` and `SHORTENER_UPGRADE_RECOVERY_DB`. Keep the source and both targets separate from the shared validation database. The fixtures populate the source with the old executable, dump it and restore the copies before candidate startup.
+
+Use the operator-approved candidate validation copy for the frozen tests. The checkout versions of `test_shortener_limits.py`, `test_expiration.py` and `test_expiration_upgrade.py` still assert the old two-field analytics response. The frozen expiration upgrade also expects a relation inventory without the daily table and its primary key index. The candidate assertions need the approved analytics shape and schema inventory while the old executable's assertions retain its original contract.
+
+From the repository root, run the Python standard-library suite in separate invocations so each upgrade selects its own baseline.
+
+```sh
+export URLSHORTENER_JAR="$PWD/target/shortener-0.1.0-SNAPSHOT.jar"
+export URLSHORTENER_TEST_DIR="$(mktemp -d)"
+python3 -m unittest -v acceptance.test_greenfield_contract acceptance.test_shortener_limits acceptance.test_expiration acceptance.test_daily_analytics
+
+# Expiration baseline ebcdaa338d084b3e56145a2a70b0977a500f95bc
+URLSHORTENER_BASELINE_JAR="$EXPIRATION_BASELINE_JAR" python3 -m unittest -v acceptance.test_expiration_upgrade
+
+# Analytics baseline 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911
+URLSHORTENER_BASELINE_JAR="$ANALYTICS_BASELINE_JAR" python3 -m unittest -v acceptance.test_daily_analytics_upgrade
+```
+
+Keep the original redirect, exact-case, lifetime, expiration and lock recovery checks in validation. In particular, `test_patch_races_redirects` reconciles each `302` and `410` with the persisted lifetime delta, and `test_redirect_waits_across_expiry` exercises a single blocked redirect reaching its expiry before the lock releases. The analytics modules add the following acceptance conditions.
+
+| Check | Test conditions and expected evidence |
 | --- | --- |
-| Frozen v1 HTTP | `test_returned_short_url_and_click_semantics` follows the returned short URL without contacting the destination and checks create, redirect, HEAD and analytics. `test_concurrent_redirects_survive_restart` checks 32 redirects with eight workers, every response and the persisted count across restart. `test_writer_contention_preserves_data_then_recovers` forces create and redirect refusals with a table lock and checks unchanged state before retrying successfully. `test_exact_case_routes_and_response_fields` covers exact-case routing and response shapes. |
-| Expiration HTTP | `test_management_authorization` checks disabled and rejected auth, ordering, quota and state. `test_exact_case_set_replace_renew_and_clear`, `test_patch_json_and_body_limits` and `test_patch_shares_post_quota_before_parsing_and_lookup` check the payload, case isolation, state and quota rules. |
-| Refusal and recovery | `test_patch_parent_lock_timeout_then_recovery` forces a row lock refusal at 250 ms and expects a response within 2,250 ms under the test conditions. `test_patch_child_mutation_failure_then_recovery` uses a scoped trigger to refuse a child mutation. Both compare state and prove success after removing the fault. |
-| Concurrency and deadline | `test_patch_races_redirects` races one PATCH against 32 GETs using eight redirect workers plus one PATCH worker. Count every `302` and `410` and reconcile the `302` total to the SQL count delta. `test_redirect_waits_across_expiry` starts one GET before expiry while a test transaction holds the parent row lock. Confirm the session is blocked using `pg_blocking_pids`, atomically advance to exact expiry, then release the lock before timeout. Expect `410`, no increment and no `Location`. Clear the expiration and prove the next redirect counts once. Record both clock values and observed wait. |
-| Java expiration checks | `ShortLinkExpirationTest` exercises service outcomes and clock ordering with a fake. `JdbcExpirationRepositoryTest` checks the PostgreSQL child schema, case isolation, microsecond precision and committed set, replace, clear and cascade behavior. |
-| Packaged upgrade | `test_upgrade_preserves_links_and_expiration_across_restart` checks the deadline across candidate restart. `test_failed_upgrade_rolls_back_and_v1_recovers` checks refusal of the DDL and old-binary recovery. |
+| `test_window_exact_case_and_expired_link` | Five redirects around the UTC window boundaries, including a future bucket after the clock moves back. Check all seven dates, zero fill, expired reads, separate case variants, and a lifetime count that includes out-of-window redirects. |
+| `test_shared_quota_and_head_order` | Burst three with refill one per minute. Check eight HEADs, a charged miss, an analytics read, a redirect and four denied GETs. Reconcile both SQL counters. |
+| `test_concurrent_redirects_and_restart` | 32 redirects to one link with eight workers and a fixed UTC day. Check every response and expect both counts to be 32 before and after restart. |
+| `test_date_is_sampled_after_parent_lock` | Block one redirect on its parent row, confirm the wait via `pg_blocking_pids`, advance past UTC midnight and release the lock. Expect the increment only on the new day. |
+| `test_storage_refusals_roll_back_and_recover` | With a 250 ms lock timeout, force one redirect `503` under `SHARE` and one analytics `503` under `ACCESS EXCLUSIVE`. Force one redirect `500` with a scoped daily-table trigger and one analytics `500` with an invalid clock. Check persisted counts and successful requests after clearing each fault. |
+| `test_migration_preserves_data_and_counts_survive_restart` | Restore two old links at lifetime counts 2 and 0 with an existing expiration. Check the empty daily table, then one live redirect and one expired redirect after restart at the deadline. Expect final lifetime counts 3 and 0 and a single daily count of one. |
+| `test_startup_refusal_leaves_restore_intact_and_recovers` | Hold `SHARE` on the old parent in a separate restored copy. Check that startup fails before readiness, the two original rows and expiration survive and no daily relation exists. Release the lock, restart the candidate and check a redirect updates both counters. |
+
+These are acceptance conditions. Observed concurrency, refusal, recovery and upgrade results were unavailable in this checkout. Retain the validator output with the tested candidate and baseline revisions, sample sizes, fault and clock conditions, HTTP responses, persisted state and measured times.
 
 ## Rollout, backup and recovery
 
-Back up the v1 database before upgrade. Pause old writers and drain traffic for a defined recovery point. Verify the database and role before taking the dump or restoring. The following commands assume libpq is configured for the intended host, port and role, and that the restore target has already been provisioned and verified empty. Keep the dump in protected storage.
+Pause old writers and drain traffic for a defined recovery point. Verify the host, database and role before dumping or restoring. Keep the dump in protected storage. The restore command assumes a provisioned, verified empty target.
 
 ```sh
-pg_dump --format=custom --file="$PRE_UPGRADE_DUMP" --dbname="$V1_DATABASE"
+pg_dump --format=custom --file="$PRE_UPGRADE_DUMP" --dbname="$PRE_UPGRADE_DATABASE"
 pg_restore --exit-on-error --dbname="$EMPTY_RESTORE_DATABASE" "$PRE_UPGRADE_DUMP"
 ```
 
-Start one candidate instance with migration privileges, wait for SQL initialization and readiness, and check the parent and child definitions and retained data before admitting traffic or starting more instances. If restore fails, do not use the partial target. Start again with a verified empty target. Reconcile schema and permissions before reopening traffic.
-
-The upgrade fixture keeps its old-JAR source, success target and recovery target separate from each other and from the shared validation database. Use a disposable role with database creation rights or supply all three fresh names through `SHORTENER_UPGRADE_SOURCE_DB`, `SHORTENER_UPGRADE_SUCCESS_DB` and `SHORTENER_UPGRADE_RECOVERY_DB`. Verify each target's exact database, role, plain `127.0.0.1` host and port using `current_database()`, `current_user`, `host(inet_server_addr())` and `inet_server_port()`. Verify emptiness before first use. Launch only the old JAR on the source. Before fixtures, verify the exact v1 parent columns, constraints and count default, zero rows and no child table. Create two links with the old public POST, redirect the first twice without following the destination and record the exact analytics and SQL rows at counts **2 and 0**. Stop v1, make a custom-format dump, restore into the two empty targets with `pg_restore --exit-on-error` and verify the original rows before candidate startup.
-
-- **Successful restore and upgrade.** The candidate adds only the empty child table without altering either parent row. Set a microsecond-precision expiry on the first code and verify the unchanged counts. With the clock one microsecond before expiry, its `302` brings the count to **3**. Stop the candidate, replace the clock file with the exact deadline and restart against the same restored database. Verify the persisted expiry, both original destinations, no control child row and counts **3 and 0**. Then expect `410` without an increment and a control `302` with one increment. Verify final SQL and analytics at **3 and 1**. The separate in-flight test above proves that expiry is evaluated after the lock wait, not at request arrival.
-- **Refused migration and old-binary recovery.** On the second restored copy, hold `SHARE` on the parent and start the candidate with `SHORTENER_LOCK_TIMEOUT_MS=250`. Require bounded startup failure with `55P03` and no HTTP readiness. Release the blocker and verify no child table and both original rows at **2 and 0**. Start the old JAR on this same copy, verify both original analytics values and both original redirect locations, and verify an increment on each. Record the failure and recovery times and post-run schema and rows. The recovery path exercised by this check is PostgreSQL statement rollback followed by old-binary restart, not a second restore after failure. Confirm the actual outcome in release evidence before calling it verified.
-- **Operational restore after a successful upgrade.** This is a separate, untested recovery path in the suite. The fixture restores a v1 dump to prepare the test copies, not to recover a live upgraded database. A pre-upgrade restore loses all changes after the dump, including new links, redirects and expiration edits. Restarting v1 against a successfully upgraded database ignores stored expirations and can serve and count links v2 would reject. Do not treat binary rollback alone as preserving expiry behavior.
-- **Workflow Git recovery.** Recovering the checkout to its recorded revision does not undo PostgreSQL changes. Track database recovery independently.
-
-## Release review and engineering summary
-
-This attempt starts at v1-greenfield `ebcdaa338d084b3e56145a2a70b0977a500f95bc`. Archived decisions explain the design but do not authorize this run. The `p1-2d61854b5986` review prompted the p2 replan to operator-only management and a child table. `p2-b5367107db01` refined governance and evidence. `p3-9fb419aecae9` corrected validator attribution and the deadline check across restart. Former candidate attempt `p4-a852cf9aab80` failed and its checkout was rolled back. This attempt has its own human design approval, `p1-c34d836b47c0` at `2026-12-07T18:15:55.717517+00:00` against the v1 source revision, and requires a separate human release decision on the validated candidate.
-
-1. In the operator's live run directory, reconcile `run.json`, `plan.json`, and the decisions, events and validations in `state.json` with per-attempt evidence and the candidate diff. Confirm the fresh design approval preceded work. The planned first wave runs `expiration`, `http` and `upgrade` in parallel. `junit` depends on `expiration`, and `docs` joins all four. Re-review material changes at their recorded revisions.
-2. Trace the requirement to the changed request path and schema under `expiration`, the boundary, auth and race checks under `http`, the restart and refusal checks under `upgrade`, the service and JDBC checks under `junit`, and the operating instructions under `docs`. Use the named checks above to map each guarantee to a task and validator result. Record the exact candidate Git SHA from the validator and match it to the candidate diff and the separate human release decision. A JAR hash identifies the binary, not its Git revision.
-3. Require `candidate-junit` for the new code, `original-junit` compilation and execution of the frozen v1 Java tests against candidate code, `original-http` for the frozen v1 HTTP suite against the candidate JAR, and `candidate-http` for the combined suite against the candidate JAR. Attribute the separately built baseline JAR to authentic fixture creation and old-binary recovery in the upgrade module. Any historical v1 results are archived evidence. The validator does not run a fresh full v1-on-v1 suite.
-4. Inspect actual post-run schema and counts, original destinations and persisted expiry, the deadline boundary across restart, contention and recovery times, the race sample and outcome totals, and the in-flight lock wait across expiry. Check the failed migration condition, absence of readiness, unchanged rows and successful old-JAR restart on the recovery copy. Retain evidence distinguishing the dump/restore setup from the exercised recovery. Obtain measured outcomes and exact SHAs from validator and release records without a post-validation source or documentation edit.
-5. Allow one validation repair with fresh full validation and review of material changes. On repeated failure, use the recorded Git recovery procedure and stop safely without promoting. Record the separate human release decision at the exact validated revision before promotion.
-
-Use the existing workflow metrics CLI from the operator checkout. It is outside this scoped application snapshot. Consult its operator usage or `--help` for the live run-directory inputs. Capture terminal metrics after the human release decision and before promotion archives the run. Report release success as successful releases over observed terminal runs, retry frequency as runs with retries over eligible runs, and verified rollback as verified recoveries over rollback cases, keeping workflow Git recovery distinct from the database test. For repair-to-green time and end-to-end latency including reviews, report the CLI's timing boundaries and the number of measured runs over the eligible cohort. State raw counts and denominators and label unavailable timings or rates as unavailable, not zero. This brownfield case is one of three overall scenarios, not the entire cohort.
-
-Close the engineering summary with the reason for management-only expiry and the child table, the exact revision and artifact identities, the database and clock assumptions, the quota and wait limits, hot-row and rollout risks, and measured compatibility, upgrade and recovery outcomes from the release evidence.
+Wait for initialization and readiness on the first candidate instance, then check the table definitions and retained data before admitting traffic. After a failed restore, start again with a verified empty target. Restoring a pre-upgrade backup loses changes made since the dump. The pre-analytics executable can continue to update lifetime counts, but redirects served by it are missing from daily tracking. The earlier pre-expiration executable also ignores stored expirations. Track database recovery independently of checkout recovery.
