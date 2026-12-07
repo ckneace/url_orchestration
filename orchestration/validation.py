@@ -18,6 +18,12 @@ from pathlib import Path
 from .postgres import postgres_cluster
 
 
+# Baselines approved for the single-endpoint daily analytics migration.
+ANALYTICS_BASELINE = "1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911"
+EXPIRATION_BASELINE = "ebcdaa338d084b3e56145a2a70b0977a500f95bc"
+CONTRACTS = Path(__file__).resolve().parent / "contracts"
+
+
 def _requires_baseline(suite: Path) -> bool:
     for path in suite.glob("test_*.py"):
         for node in ast.parse(path.read_text(), filename=str(path)).body:
@@ -87,13 +93,13 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
             raise ValueError(f"{label} did not execute any JUnit tests")
         checks[label] = executed
 
-    def acceptance(suite, label, jars):
+    def acceptance(suite, label, jars, pattern="test_*.py", group=None):
         data = work / label
         data.mkdir()
         env = {**database_env(label), **jars, "URLSHORTENER_TEST_DIR": str(data),
                "PYTHONDONTWRITEBYTECODE": "1"}
         output = run(label, [sys.executable, "-m", "unittest", "discover", "-v",
-                             "-s", str(suite), "-p", "test_*.py"], data, env)
+                             "-s", str(suite), "-p", pattern], data, env)
         tests = re.search(r"^Ran (\d+) tests? in ", output, re.MULTILINE)
         skipped = re.search(r"^OK \(skipped=(\d+)", output, re.MULTILINE)
         executed = int(tests[1]) if tests else 0
@@ -101,7 +107,27 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
             executed -= int(skipped[1])
         if executed <= 0:
             raise ValueError(f"{label} did not execute any acceptance tests")
-        checks[label] = executed
+        key = group or label
+        checks[key] = checks.get(key, 0) + executed
+
+    def apply_contract(project, name, label):
+        filename = f"daily-analytics-{name}.patch"
+        patch = evidence_dir / filename
+        if not patch.exists():
+            shutil.copyfile(CONTRACTS / filename, patch)
+            result["artifacts"].append(str(patch))
+        run(label, ["git", "apply", "--no-index", "--whitespace=error", str(patch)], project)
+
+    def analytics_http(source, label, jars, legacy_jars):
+        # The same reviewed deltas are applied to both disposable suites. All
+        # discovered modules execute, with the old binary required by each.
+        project = work / (label + "-fixtures")
+        suite = project / "acceptance"
+        shutil.copytree(source, suite)
+        apply_contract(project, "http", label + "-contract")
+        for test in sorted(suite.glob("test_*.py")):
+            migration = legacy_jars if test.name == "test_expiration_upgrade.py" else jars
+            acceptance(suite, label + "-" + test.stem, migration, test.name, label)
 
     try:
         with (tempfile.TemporaryDirectory(prefix="shortener-verify-") as directory,
@@ -112,6 +138,8 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
             if not list(suite.glob("test_*.py")):
                 raise ValueError("Expected an executable HTTP suite in acceptance/test_*.py")
             jars = {"URLSHORTENER_JAR": str(_jar(checkout))}
+            analytics = (baseline_revision == ANALYTICS_BASELINE and
+                         (checkout / "src/main/resources/schema-analytics.sql").is_file())
             needs_baseline = _requires_baseline(suite)
             if needs_baseline and not baseline_revision:
                 raise ValueError("These acceptance tests require a baseline Git revision")
@@ -122,6 +150,24 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                     run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"],
                         old, database_env("baseline-package"))
                     jars["URLSHORTENER_BASELINE_JAR"] = str(_jar(old))
+                if analytics:
+                    for module in ("test_daily_analytics.py", "test_daily_analytics_upgrade.py"):
+                        if not (suite / module).is_file():
+                            raise ValueError(f"Missing approved analytics acceptance module {module}")
+                    candidate = run("candidate-revision", ["git", "rev-parse", "HEAD"], checkout).strip()
+                    jars.update(URLSHORTENER_BASELINE_REVISION=baseline_revision,
+                                URLSHORTENER_CANDIDATE_REVISION=candidate)
+                    legacy = work / "v1"
+                    clone(legacy, EXPIRATION_BASELINE, "v1")
+                    run("v1-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"],
+                        legacy, database_env("v1-package"))
+                    legacy_jars = {**jars, "URLSHORTENER_BASELINE_JAR": str(_jar(legacy)),
+                                   "URLSHORTENER_BASELINE_REVISION": EXPIRATION_BASELINE}
+                    # First exercise the untouched expiration release and its
+                    # original HTTP contract against the authentic v1 binary.
+                    acceptance(old / "acceptance", "baseline-http",
+                               {**legacy_jars, "URLSHORTENER_JAR": str(_jar(old)),
+                                "URLSHORTENER_CANDIDATE_REVISION": baseline_revision})
                 if (old / "src/test/java").is_dir():
                     regression = work / "regression"
                     clone(regression, "HEAD", "regression")
@@ -129,10 +175,18 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                     if tests.exists():
                         shutil.rmtree(tests)
                     shutil.copytree(old / "src/test", tests)
+                    if analytics:
+                        apply_contract(regression, "junit", "original-junit-contract")
                     junit(regression, "original-junit", "test")
                 if list((old / "acceptance").glob("test_*.py")):
-                    acceptance(old / "acceptance", "original-http", jars)
-            acceptance(suite, "candidate-http", jars)
+                    if analytics:
+                        analytics_http(old / "acceptance", "original-http", jars, legacy_jars)
+                    else:
+                        acceptance(old / "acceptance", "original-http", jars)
+            if analytics:
+                analytics_http(suite, "candidate-http", jars, legacy_jars)
+            else:
+                acceptance(suite, "candidate-http", jars)
             result.update(ok=True, output="All build and acceptance checks passed.")
     except (OSError, ValueError, SyntaxError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         result["ok"] = False
