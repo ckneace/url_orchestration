@@ -10,6 +10,8 @@ This workflow builds and extends a Spring Boot URL shortener. The planner reads 
 
 All three branches carry the current Python workflow, engineering instructions and requirements. The tags `v1-greenfield` and `v2-expiration` identify the exact tested release commits. Updating workflow files can move a branch past its release tag while preserving the same application.
 
+Read the [three approved scenario plans and execution results](examples/plans/README.md).
+
 ## Set up
 
 Use Python 3.11+ with venv, Git, Java 21, and the OpenAI Codex CLI signed into an authorized account. Set JAVA_HOME to a Java 21 JDK if your shell defaults to another version. Application validation also requires local PostgreSQL server and client tools, including `initdb`, `pg_ctl` and `psql`. On macOS, Homebrew provides them in `postgresql@17`. The Maven Wrapper downloads Maven and project dependencies on first use. The operator CLI uses POSIX file locking.
@@ -133,6 +135,19 @@ export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/shortener
 export SPRING_DATASOURCE_USERNAME=shortener
 java -jar target/shortener-0.1.0-SNAPSHOT.jar
 ```
+
+### Test from a browser
+
+The `main` branch includes a React and TypeScript client for manual testing. Start the Spring Boot service with the PostgreSQL connection above. With Node.js 22.12 or newer, open a second terminal in the repository root and run:
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Open [the local testing page](http://127.0.0.1:5173). Create a link, open its returned short URL once, then look up analytics for its code to see the lifetime count increase. One request to `GET /api/urls/{code}/analytics` supplies the results. The seven-day view appears when the backend supplies `days`.
+
+To test setting or clearing expiration, configure `SHORTENER_OPERATOR_TOKEN` in the Spring Boot process and enter that token in the page. For a different backend address, set `SHORTENER_API_ORIGIN` before starting the frontend and set the backend's `SHORTENER_PUBLIC_BASE_URL` to the address the browser should visit for redirects. The local frontend proxies API requests to the backend, which defaults to `http://127.0.0.1:8080`. Run `npm --prefix frontend run build` to type-check and bundle the client.
 
 ## Architecture and evidence
 
