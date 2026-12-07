@@ -52,7 +52,7 @@ index 006c5c4..ccddba3 100644
 
      def delete_codes(self, *codes):
 diff --git a/acceptance/test_expiration_upgrade.py b/acceptance/test_expiration_upgrade.py
-index 0ebf3f1..7691931 100644
+index 0ebf3f1..856777d 100644
 --- a/acceptance/test_expiration_upgrade.py
 +++ b/acceptance/test_expiration_upgrade.py
 @@ -22,6 +22,7 @@ import time
@@ -63,17 +63,25 @@ index 0ebf3f1..7691931 100644
  from test_greenfield_contract import CREATE_PATH, HOST, PSQL, require_test_database
 
 
-@@ -32,7 +33,8 @@ EXPIRY = "2035-01-02T03:04:05.123456Z"
- DESTINATIONS = ("https://example.invalid/expiring?q=old#top",
-                 "https://example.invalid/control?q=old#end")
+@@ -34,6 +35,8 @@ DESTINATIONS = ("https://example.invalid/expiring?q=old#top",
  PARENT_RELATIONS = [["short_links", "r"], ["short_links_pkey", "i"]]
--UPGRADED_RELATIONS = [["short_link_expirations", "r"],
-+UPGRADED_RELATIONS = [["short_link_daily_redirects", "r"], ["short_link_daily_redirects_pkey", "i"],
-+                      ["short_link_expirations", "r"],
+ UPGRADED_RELATIONS = [["short_link_expirations", "r"],
                        ["short_link_expirations_pkey", "i"], *PARENT_RELATIONS]
++ANALYTICS_RELATIONS = [["short_link_daily_redirects", "r"], ["short_link_daily_redirects_pkey", "i"],
++                       *UPGRADED_RELATIONS]
 
 
-@@ -352,10 +354,13 @@ class UpgradeFixture:
+ def require(condition, message):
+@@ -178,7 +181,7 @@ class UpgradeFixture:
+
+     def schema(self, database, upgraded=False):
+         relations = self.relations(database)
+-        require(relations == (UPGRADED_RELATIONS if upgraded else PARENT_RELATIONS),
++        require(relations == (ANALYTICS_RELATIONS if upgraded else PARENT_RELATIONS),
+                 f"Unexpected tables or indexes on {database}: {relations}")
+         parent = self.columns(database, "short_links")
+         require(parent == [["code", "character varying(8)", "C", True, None],
+@@ -352,10 +355,13 @@ class UpgradeFixture:
          evidence("redirect response", {"status": status, "code": code, "location": destination,
                                         "cache_control": headers["Cache-Control"]})
 
@@ -89,7 +97,7 @@ index 0ebf3f1..7691931 100644
                      and type(actual["redirectCount"]) is int, "Unexpected analytics response")
              evidence("analytics response", {"status": 200, "body": actual})
 
-@@ -438,7 +443,7 @@ class ExpirationUpgrade(unittest.TestCase):
+@@ -438,7 +444,7 @@ class ExpirationUpgrade(unittest.TestCase):
                                             "cache_control": expired[1]["Cache-Control"], "clock": EXPIRY})
              f.check_rows(f.success, (3, 0))
              f.redirect(port, control, DESTINATIONS[1])
