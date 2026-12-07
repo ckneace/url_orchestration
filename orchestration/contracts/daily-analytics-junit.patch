@@ -1,0 +1,42 @@
+diff --git a/src/test/java/com/example/shortener/WriterRecoveryTest.java b/src/test/java/com/example/shortener/WriterRecoveryTest.java
+index c7ff078..0c56f5a 100644
+--- a/src/test/java/com/example/shortener/WriterRecoveryTest.java
++++ b/src/test/java/com/example/shortener/WriterRecoveryTest.java
+@@ -7,7 +7,7 @@ import com.example.shortener.model.ApiError;
+ import com.example.shortener.model.CreateShortLinkRequest;
+ import com.example.shortener.model.CreateShortLinkResponse;
+ import com.example.shortener.model.ShortLink;
+-import com.example.shortener.model.ShortLinkAnalyticsResponse;
++import com.fasterxml.jackson.databind.JsonNode;
+ import java.net.URI;
+ import java.sql.Connection;
+ import java.sql.Statement;
+@@ -87,10 +87,25 @@ class WriterRecoveryTest {
+             assertThat(storedRows(original, next)).containsExactlyInAnyOrder(
+                     new ShortLink(originalLink.code(), original, 1), new ShortLink(recovered.code(), next, 0));
+
+-            ResponseEntity<ShortLinkAnalyticsResponse> analytics = http.getForEntity(
+-                    CREATE_PATH + "/{code}/analytics", ShortLinkAnalyticsResponse.class, originalLink.code());
++            ResponseEntity<JsonNode> analytics = http.getForEntity(
++                    CREATE_PATH + "/{code}/analytics", JsonNode.class, originalLink.code());
+             assertThat(analytics.getStatusCode()).isEqualTo(HttpStatus.OK);
+-            assertThat(analytics.getBody()).isEqualTo(new ShortLinkAnalyticsResponse(originalLink.code(), 1));
++            JsonNode body = analytics.getBody();
++            assertThat(body).isNotNull();
++            assertThat(body.size()).isEqualTo(3);
++            assertThat(body.path("code").textValue()).isEqualTo(originalLink.code());
++            assertThat(body.path("redirectCount").isIntegralNumber()).isTrue();
++            assertThat(body.path("redirectCount").longValue()).isEqualTo(1);
++            JsonNode days = body.path("days");
++            assertThat(days.isArray()).isTrue();
++            assertThat(days.size()).isEqualTo(7);
++            long recorded = 0;
++            for (JsonNode day : days) {
++                assertThat(day.path("redirectCount").isIntegralNumber()).isTrue();
++                assertThat(day.path("redirectCount").longValue()).isNotNegative();
++                recorded += day.path("redirectCount").longValue();
++            }
++            assertThat(recorded).isEqualTo(1);
+             assertThat(storedRows(original, next)).containsExactlyInAnyOrder(
+                     new ShortLink(originalLink.code(), original, 1), new ShortLink(recovered.code(), next, 0));
+             System.out.println("HTTP recovery: one create and one redirect while locked, one retry of each after rollback, one analytics read");
