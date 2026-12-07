@@ -1,7 +1,9 @@
 package com.example.shortener.service;
 
+import com.example.shortener.model.DailyRedirectCount;
 import com.example.shortener.model.RedirectResult;
 import com.example.shortener.model.ShortLink;
+import com.example.shortener.model.ShortLinkAnalyticsResponse;
 import com.example.shortener.repository.ExpirationRepository;
 import com.example.shortener.repository.ShortLinkRepository;
 import java.net.URI;
@@ -9,6 +11,11 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +25,7 @@ import org.springframework.stereotype.Service;
 public class ShortLinkService {
     private static final int MAX_DESTINATION_BYTES = 2_048;
     private static final int MAX_INSERT_ATTEMPTS = 5;
+    private static final int ANALYTICS_DAYS = 7;
 
     private final ShortLinkRepository repository;
     private final Supplier<String> codes;
@@ -67,9 +75,12 @@ public class ShortLinkService {
                     .map(destination -> new RedirectResult(RedirectResult.Status.LIVE, destination))
                     .orElseGet(() -> new RedirectResult(RedirectResult.Status.MISSING, null));
         }
-        return expirations.evaluateRedirect(code, expiresAt -> {
+        return expirations.evaluateRedirectWithDay(code, expiresAt -> {
             Instant now = clock.instant();
-            return expiresAt != null && !now.isBefore(expiresAt);
+            if (expiresAt != null && !now.isBefore(expiresAt)) {
+                return null;
+            }
+            return LocalDate.ofInstant(now, ZoneOffset.UTC);
         });
     }
 
@@ -82,6 +93,21 @@ public class ShortLinkService {
 
     public Optional<ShortLink> analytics(String code) {
         return repository.find(code);
+    }
+
+    public Optional<ShortLinkAnalyticsResponse> analyticsWithDays(String code) {
+        LocalDate lastDay = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
+        LocalDate firstDay = lastDay.minusDays(ANALYTICS_DAYS - 1);
+        return repository.findAnalytics(code, firstDay, lastDay).map(analytics -> {
+            Map<LocalDate, Long> counts = new HashMap<>();
+            for (DailyRedirectCount day : analytics.days()) {
+                counts.put(day.date(), day.redirectCount());
+            }
+            List<DailyRedirectCount> days = firstDay.datesUntil(lastDay.plusDays(1))
+                    .map(date -> new DailyRedirectCount(date, counts.getOrDefault(date, 0L)))
+                    .toList();
+            return new ShortLinkAnalyticsResponse(analytics.code(), analytics.redirectCount(), days);
+        });
     }
 
     public static URI httpUri(String value) {
