@@ -149,7 +149,7 @@ On a planner or provider interruption, fix the reported issue and retry the exis
 
 ## Run the reviewed application
 
-On `main`, launch from the repository root with a PostgreSQL database owned by the service role. The local defaults are database `shortener` and role `shortener`. Supply `SPRING_DATASOURCE_PASSWORD` through your environment or secret store and set the connection details for your installation. The [service guide on main](https://github.com/ckneace/url_orchestration/blob/main/docs/service.md) covers the HTTP contract, migration and packaged validation.
+On `main`, launch from the repository root with a PostgreSQL database owned by the service role. The local defaults are database `shortener` and role `shortener`. Supply `SPRING_DATASOURCE_PASSWORD` through your environment or secret store and set the connection details for your installation. From an empty local PostgreSQL installation, a database administrator can run `createuser --pwprompt shortener` and `createdb --owner=shortener shortener` once. Set the service password to the one chosen at the prompt. The [service guide](docs/service.md#packaged-validation) includes a standalone validation command that provisions its own disposable databases.
 
 ```sh
 ./mvnw -DskipTests package
@@ -167,7 +167,7 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open [the local testing page](http://127.0.0.1:5173). Create a link, open its returned short URL once, then look up analytics for its code to see the lifetime count increase. One request to `GET /api/urls/{code}/analytics` supplies the results. The seven-day view appears when the backend supplies `days`.
+Open [the local testing page](http://127.0.0.1:5173). Create a link, open its returned short URL once, then look up analytics for its code to see the lifetime count increase. One request to `GET /api/urls/{code}/analytics` supplies the results. The released backend returns seven UTC dates in `days` and the lifetime total in `redirectCount`.
 
 To test setting or clearing expiration, configure `SHORTENER_OPERATOR_TOKEN` in the Spring Boot process and enter that token in the page. For a different backend address, set `SHORTENER_API_ORIGIN` before starting the frontend and set the backend's `SHORTENER_PUBLIC_BASE_URL` to the address the browser should visit for redirects. The local frontend proxies API requests to the backend, which defaults to `http://127.0.0.1:8080`. Run `npm --prefix frontend run build` to type-check and bundle the client.
 
