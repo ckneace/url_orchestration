@@ -521,6 +521,13 @@
         "revision": "p3-4ed34dd0ffe6",
         "at": "2026-12-07T19:05:17.028143+00:00",
         "code_revision": "1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911"
+      },
+      {
+        "kind": "release",
+        "action": "approve",
+        "revision": "p3-4ed34dd0ffe6@e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+        "at": "2026-12-07T19:37:44.480858+00:00",
+        "code_revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83"
       }
     ],
     "execution": [
@@ -611,9 +618,174 @@
         "task_ids": [
           "document-daily-analytics"
         ]
+      },
+      {
+        "event": "operator_inputs_integrated",
+        "at": "2026-12-07T19:17:11.795290+00:00",
+        "revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+        "plan_revision": "p3-4ed34dd0ffe6",
+        "implementation_revision": "ec58b02a1f0cf07313c2294275d1cbd3acfd34f0",
+        "frontend_revision": "4300c4651397d42c7b58fa605aaf6af4b54e52a1",
+        "validation_input_revision": "9160e957402ed89d3b7dcfdc126be708e8724a63"
+      },
+      {
+        "event": "validated",
+        "at": "2026-12-07T19:20:29.968524+00:00",
+        "revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+        "plan_revision": "p3-4ed34dd0ffe6",
+        "attempt": 1,
+        "ok": true
+      },
+      {
+        "event": "released",
+        "at": "2026-12-07T19:37:44.481103+00:00",
+        "revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+        "plan_revision": "p3-4ed34dd0ffe6"
       }
     ],
-    "workflow_validations": [],
+    "workflow_validations": [
+      {
+        "at": "2026-12-07T19:20:29.968480+00:00",
+        "revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+        "attempt": 1,
+        "ok": true,
+        "checks": {
+          "candidate-junit": 19,
+          "baseline-junit": 19,
+          "baseline-http": 17,
+          "original-junit": 19,
+          "original-http": 17,
+          "candidate-http": 24
+        },
+        "commands": [
+          {
+            "step": "candidate-junit",
+            "exit_code": 0,
+            "duration_seconds": 7.014
+          },
+          {
+            "step": "baseline-clone",
+            "exit_code": 0,
+            "duration_seconds": 0.134
+          },
+          {
+            "step": "baseline-checkout",
+            "exit_code": 0,
+            "duration_seconds": 0.037
+          },
+          {
+            "step": "baseline-junit",
+            "exit_code": 0,
+            "duration_seconds": 6.521
+          },
+          {
+            "step": "candidate-revision",
+            "exit_code": 0,
+            "duration_seconds": 0.021
+          },
+          {
+            "step": "v1-clone",
+            "exit_code": 0,
+            "duration_seconds": 0.133
+          },
+          {
+            "step": "v1-checkout",
+            "exit_code": 0,
+            "duration_seconds": 0.042
+          },
+          {
+            "step": "v1-package",
+            "exit_code": 0,
+            "duration_seconds": 2.647
+          },
+          {
+            "step": "baseline-http",
+            "exit_code": 0,
+            "duration_seconds": 47.767
+          },
+          {
+            "step": "regression-clone",
+            "exit_code": 0,
+            "duration_seconds": 0.132
+          },
+          {
+            "step": "regression-checkout",
+            "exit_code": 0,
+            "duration_seconds": 0.041
+          },
+          {
+            "step": "original-junit-contract",
+            "exit_code": 0,
+            "duration_seconds": 0.021
+          },
+          {
+            "step": "original-junit",
+            "exit_code": 0,
+            "duration_seconds": 6.289
+          },
+          {
+            "step": "original-http-contract",
+            "exit_code": 0,
+            "duration_seconds": 0.021
+          },
+          {
+            "step": "original-http-test_expiration",
+            "exit_code": 0,
+            "duration_seconds": 20.107
+          },
+          {
+            "step": "original-http-test_expiration_upgrade",
+            "exit_code": 0,
+            "duration_seconds": 11.111
+          },
+          {
+            "step": "original-http-test_greenfield_contract",
+            "exit_code": 0,
+            "duration_seconds": 9.561
+          },
+          {
+            "step": "original-http-test_shortener_limits",
+            "exit_code": 0,
+            "duration_seconds": 5.868
+          },
+          {
+            "step": "candidate-http-contract",
+            "exit_code": 0,
+            "duration_seconds": 0.021
+          },
+          {
+            "step": "candidate-http-test_daily_analytics",
+            "exit_code": 0,
+            "duration_seconds": 11.72
+          },
+          {
+            "step": "candidate-http-test_daily_analytics_upgrade",
+            "exit_code": 0,
+            "duration_seconds": 10.882
+          },
+          {
+            "step": "candidate-http-test_expiration",
+            "exit_code": 0,
+            "duration_seconds": 19.991
+          },
+          {
+            "step": "candidate-http-test_expiration_upgrade",
+            "exit_code": 0,
+            "duration_seconds": 10.531
+          },
+          {
+            "step": "candidate-http-test_greenfield_contract",
+            "exit_code": 0,
+            "duration_seconds": 9.079
+          },
+          {
+            "step": "candidate-http-test_shortener_limits",
+            "exit_code": 0,
+            "duration_seconds": 5.888
+          }
+        ]
+      }
+    ],
     "feature_validations": [
       {
         "revision": "8f25551f01e5e4b981978cf0cea9048b858f443b",
@@ -874,6 +1046,83 @@
         ]
       }
     ],
-    "scope": "Implementation check on the isolated feature commit before integration with the manual test client. Release approval is separate."
+    "scope": "The feature checks cover the isolated implementation commit. Workflow validation and release approval cover the integrated service, React client and reviewed validation inputs.",
+    "released_revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+    "browser_check": {
+      "revision": "e207687eda7a19d2eee5eef3a6a37a71873d1b83",
+      "checked_at": "2026-12-07T19:20:53.489Z",
+      "endpoint": "GET /api/urls/{code}/analytics",
+      "redirect_status": 302,
+      "before": {
+        "analytics_get_requests": 1,
+        "lifetime": 0,
+        "rendered_daily_rows_match_payload": true,
+        "days": [
+          {
+            "date": "2026-12-01",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-02",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-03",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-04",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-05",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-06",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-07",
+            "redirectCount": 0
+          }
+        ]
+      },
+      "after": {
+        "analytics_get_requests": 1,
+        "lifetime": 1,
+        "rendered_daily_rows_match_payload": true,
+        "days": [
+          {
+            "date": "2026-12-01",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-02",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-03",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-04",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-05",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-06",
+            "redirectCount": 0
+          },
+          {
+            "date": "2026-12-07",
+            "redirectCount": 1
+          }
+        ]
+      }
+    }
   }
 ]
