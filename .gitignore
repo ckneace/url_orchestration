@@ -1,0 +1,13 @@
+.venv/
+.runs/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.DS_Store
+target/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
