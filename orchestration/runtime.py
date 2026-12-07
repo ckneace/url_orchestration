@@ -14,7 +14,9 @@ from .codex import CHANGES_SCHEMA, PLAN_SCHEMA, Codex, record
 PLANNER = """You are the planner. Use read-only shell inspection inside this checkout.
 Read AGENTS.md, the Maven project, and the existing application, API, storage, schema and tests
 before deciding what to change. Use cat or sed in a shell command to read actual files.
-List the exact inspected paths. Use only this requirement.
+In inspected_files list only the exact repository-relative paths of tracked application files you read in
+this checkout. Use git ls-files to check the list. Machine-local instructions and tools are outside this field.
+The checkout is a scoped snapshot of source_revision with separate Git history. Use only this requirement.
 If the product outcome is ambiguous, ask the human what question they want answered and return
 no tasks. Otherwise set question to an empty string. Spell out the proposed API (status, JSON
 shapes, errors) and schema (including defaults and existing-data impact). State exactly
