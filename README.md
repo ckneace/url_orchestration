@@ -110,12 +110,36 @@ For the first v2 release, run promotion from a clean `main` after approving the 
 .venv/bin/python -m orchestration.promote brownfield
 ```
 
-### Analytics and recovery
+### Analytics on an existing service
 
-Once `main` contains the v2 application, start the analytics change from `main` and answer any clarification in the same run.
+[03-analytics.md](examples/03-analytics.md) contains the original request and the operator's clarified requirement. The CLI reads the whole input once at startup. Each run uses the same graph as greenfield and expiration, with its own run ID, base revision, plan and approvals.
+
+The planner writes its working plan to `.runs/<run-id>/plan.json`. The JSON files under `examples/plans/` are published copies of past designs and execution results for reviewers. A fresh run plans from the requirement and the selected source revision.
+
+The recorded `live-analytics` run started from the expiration-enabled service on `main`. Inspect its current gate in the checkout that owns the run.
 
 ```sh
-.venv/bin/python -m orchestration.cli start --run-id live-analytics --base main --requirement examples/03-analytics.md
+.venv/bin/python -m orchestration.cli status --run-id live-analytics
+```
+
+For a fresh analytics plan against the v1 service on `brownfield`, use an unused run ID and pass the clarified brief directly.
+
+```sh
+.venv/bin/python -m orchestration.cli start --run-id analytics-v1-01 --base brownfield --requirement examples/03-analytics.md
+```
+
+To replay the ambiguity, send the quoted opening request to the same CLI. The planner then gets the original question and inspects the same code revision as the recorded run.
+
+```sh
+sed -n 's/^> //p' examples/03-analytics.md |
+  .venv/bin/python -m orchestration.cli start --run-id analytics-clarify-01 --base 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911 --requirement /dev/stdin
+```
+
+Answer the planner's question with the printed `resume --action answer` command, then review the revised plan before approving implementation. Use `--base brownfield` in the same command to explore the original question against v1.
+
+### Workflow recovery
+
+```sh
 .venv/bin/python -m orchestration.cli metrics
 ```
 
