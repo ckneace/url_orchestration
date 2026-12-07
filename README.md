@@ -6,11 +6,11 @@ This workflow builds and extends a Spring Boot URL shortener. The planner reads 
 | --- | --- | --- |
 | `greenfield` | Java-free Maven scaffold and initial HTTP checks | Run the greenfield requirement to build the v1 service. |
 | `brownfield` | Approved v1 service with link creation, redirects and click counts | Run the expiration requirement against existing code and data. |
-| `main` | Latest promoted service, including expiration after v2 | Run the application in IntelliJ and start the next change. |
+| `main` | Released shortener with expiration, lifetime and seven-day analytics, and the React testing page | Run the latest application or start the next change. |
 
-All three branches carry the current Python workflow, engineering instructions and requirements. The tags `v1-greenfield` and `v2-expiration` identify the exact tested release commits. Updating workflow files can move a branch past its release tag while preserving the same application.
+All three branches carry the Python workflow, engineering instructions and requirements. The tags `v1-greenfield`, `v2-expiration` and `v3-analytics` identify the exact commits approved at release review. The starting branches can receive updated instructions while retaining their original application.
 
-Read the [three approved scenario plans and execution results](examples/plans/README.md).
+The [engineering summary](examples/plans/README.md) records the three scenario plans, decisions, test results, reliability measurements and limitations.
 
 ## Set up
 
@@ -116,11 +116,7 @@ For the first v2 release, run promotion from a clean `main` after approving the 
 
 The planner writes its working plan to `.runs/<run-id>/plan.json`. The JSON files under `examples/plans/` are published copies of past designs and execution results for reviewers. A fresh run plans from the requirement and the selected source revision.
 
-The recorded `live-analytics` run started from the expiration-enabled service on `main`. Inspect its current gate in the checkout that owns the run.
-
-```sh
-.venv/bin/python -m orchestration.cli status --run-id live-analytics
-```
+The recorded `live-analytics` run started from the expiration-enabled service on `main` and was approved as `v3-analytics`. Its tests and decisions are in the [execution record](examples/plans/execution.json). In the operator checkout, the complete run is under `.runs/archive/live-releases/live-analytics/`.
 
 For a fresh analytics plan against the v1 service on `brownfield`, use an unused run ID and pass the clarified brief directly.
 
@@ -139,6 +135,8 @@ Answer the planner's question with the printed `resume --action answer` command,
 
 ### Workflow recovery
 
+The metrics command includes active runs, promoted releases and archived failed attempts recorded in this checkout. The engineering summary includes the measured release cohort for readers using a fresh clone.
+
 ```sh
 .venv/bin/python -m orchestration.cli metrics
 ```
@@ -151,7 +149,7 @@ On a planner or provider interruption, fix the reported issue and retry the exis
 
 ## Run the reviewed application
 
-After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. Promotion advances `main` to that SHA. Launch from the promoted project root with a PostgreSQL database owned by the service role. The local defaults are database `shortener` and role `shortener`. Set the connection details for your installation. Supply `SPRING_DATASOURCE_PASSWORD` through your environment or secret store. The generated docs/service.md describes the agreed HTTP contract.
+On `main`, launch from the repository root with a PostgreSQL database owned by the service role. The local defaults are database `shortener` and role `shortener`. Supply `SPRING_DATASOURCE_PASSWORD` through your environment or secret store and set the connection details for your installation. The [service guide on main](https://github.com/ckneace/url_orchestration/blob/main/docs/service.md) covers the HTTP contract, migration and packaged validation.
 
 ```sh
 ./mvnw -DskipTests package
@@ -161,6 +159,22 @@ java -jar target/shortener-0.1.0-SNAPSHOT.jar
 ```
 
 ## Architecture and evidence
+
+```mermaid
+flowchart LR
+    P[Plan] -->|Open question| Q[Human clarification] --> P
+    P --> D[Human design review]
+    D -->|Revise| P
+    D -->|Approve| W[Dispatch eligible tasks in parallel]
+    W --> J[Join completed tasks]
+    J -->|Dependencies remain| W
+    J -->|All tasks complete| V[Validate]
+    V -->|First failure| F[One repair] --> V
+    V -->|Repeated failure| B[Rollback and stop]
+    V -->|Pass| R[Human release review]
+    R -->|Revise| P
+    R -->|Approve| A[Release]
+```
 
 - **Application.** Controllers map HTTP to service operations. The domain uses plain Java. Services depend on a repository interface, and the JDBC repository owns PostgreSQL operations. JUnit covers the domain and persistence. The acceptance suite starts a packaged service and sends HTTP requests.
 - **Workflow.** orchestration/graph.py wires the planner, clarification, design review, task dispatch, validation, repair and release review. nodes.py checks dependencies and joins each parallel wave. A changed decision produces a new plan revision, records stale approvals and rebuilds affected work. LangGraph SQLite checkpoints retain the run across processes.
