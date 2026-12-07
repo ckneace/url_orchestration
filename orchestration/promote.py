@@ -13,7 +13,7 @@ WORKFLOW_PATHS = ("README.md", "AGENTS.md", "examples/", "orchestration/", "test
 STAGES = {
     "greenfield": (None, "v1-greenfield"),
     "brownfield": ("v1-greenfield", "v2-expiration"),
-    "analytics": ("v2-expiration", None),
+    "analytics": ("v2-expiration", "v3-analytics"),
 }
 
 
@@ -57,9 +57,17 @@ def promote(stage):
             excludes = [f":(exclude){path}" for path in WORKFLOW_PATHS]
             if git("diff", "--name-only", "--no-renames", seed_sha, base, "--", ".", *excludes):
                 raise ValueError(f"The baseline contains changes outside the workflow since {before}.")
-        if (git("symbolic-ref", "--short", "HEAD") != "main"
-                or git("rev-parse", "HEAD") not in (seed_sha, base, sha)):
-            raise ValueError("main must be at the stage seed, run baseline, or reviewed commit.")
+        if git("symbolic-ref", "--short", "HEAD") != "main":
+            raise ValueError("Promote from the main checkout.")
+        head = git("rev-parse", "HEAD")
+        landing = sha
+        receipt = live / "promotion.json"
+        if head not in (seed_sha, base, sha):
+            if (git("merge-base", sha, head) != sha or
+                    git("diff", "--name-only", "--no-renames", sha, head, "--", ".",
+                        ":(top,exclude,literal)README.md", ":(top,exclude,glob)examples/*.md")):
+                raise ValueError("main must already contain the reviewed commit with only README or example Markdown changes.")
+            landing = head
         if git("status", "--porcelain", "--untracked-files=no"):
             raise ValueError("Review tracked changes in the main checkout before promotion.")
         git("merge-base", "--is-ancestor", base, sha)
@@ -69,7 +77,9 @@ def promote(stage):
         published = refs.get(review)
         if published != sha:
             # A prior invocation may have completed the refs before archiving the evidence.
-            if published is not None or git("rev-parse","HEAD") != sha:
+            resumed_landing = (landing != sha and receipt.is_file() and
+                               json.loads(receipt.read_text()) == {"reviewed_revision": sha, "main_revision": landing})
+            if published is not None or (head != sha and not resumed_landing):
                 raise ValueError("The published release ref must identify the validated commit.")
         updates = []
         if stage == "greenfield":
@@ -93,13 +103,18 @@ def promote(stage):
             updates.append(f"delete {review} {sha}")
 
         archived.parent.mkdir(parents=True, exist_ok=True)
-        git("merge","--ff-only",sha)
-        if git("rev-parse","HEAD") != sha:
-            raise ValueError("main did not reach the approved revision.")
-        if updates:
-            git("update-ref","--stdin",data="\n".join(updates)+"\n")
+        if landing == sha:
+            git("merge","--ff-only",sha)
+        else:
+            # Preserve the identity of the validated code and of its docs-only
+            # landing, including on retry after the reviewed ref was removed.
+            tmp = receipt.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"reviewed_revision": sha, "main_revision": landing}) + "\n")
+            tmp.replace(receipt)
+        updates.insert(0, f"verify refs/heads/main {landing}")
+        git("update-ref","--stdin",data="\n".join(updates)+"\n")
         live.rename(archived)
-        print(f"{run_id} promoted to main at {sha}. Release records: {archived}")
+        print(f"{run_id} reviewed at {sha}, promoted to main at {landing}. Release records: {archived}")
 
 
 if __name__ == "__main__":

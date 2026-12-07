@@ -1,0 +1,130 @@
+diff --git a/acceptance/operator_daily_contract.py b/acceptance/operator_daily_contract.py
+new file mode 100644
+index 0000000..233a846
+--- /dev/null
++++ b/acceptance/operator_daily_contract.py
+@@ -0,0 +1,25 @@
++"""Seven-day response assertions used in the reviewed regression fixtures."""
++from datetime import date, timedelta
++
++
++def checked_days(body, lifetime, *, end=None):
++    days = body.get("days")
++    if not isinstance(days, list) or len(days) != 7:
++        raise AssertionError("Expected seven daily redirect counts")
++    dates = []
++    total = 0
++    for bucket in days:
++        if not isinstance(bucket, dict) or set(bucket) != {"date", "redirectCount"}:
++            raise AssertionError(f"Unexpected day fields: {bucket!r}")
++        iso = bucket["date"]
++        day = date.fromisoformat(iso)
++        count = bucket["redirectCount"]
++        if iso != day.isoformat() or type(count) is not int or count < 0:
++            raise AssertionError(f"Invalid day bucket: {bucket!r}")
++        dates.append(day)
++        total += count
++    if dates != [dates[0] + timedelta(days=i) for i in range(7)] or total > lifetime:
++        raise AssertionError(f"Invalid daily window or counts for lifetime total {lifetime}: {days!r}")
++    if end is not None and dates[-1].isoformat() != end:
++        raise AssertionError(f"Expected UTC window ending on {end}")
++    return days
+diff --git a/acceptance/test_expiration.py b/acceptance/test_expiration.py
+index 006c5c4..ccddba3 100644
+--- a/acceptance/test_expiration.py
++++ b/acceptance/test_expiration.py
+@@ -15,6 +15,7 @@ import threading
+ import time
+ import unittest
+
++from operator_daily_contract import checked_days
+ from test_greenfield_contract import CREATE_PATH, HOST, PSQL, require_test_database
+ from test_shortener_limits import JSON_HEADERS, chunks, url_body
+
+@@ -153,7 +154,8 @@ class ExpirationAcceptance(unittest.TestCase):
+
+     def assert_analytics(self, code, count):
+         reply = self.request("GET", f"{CREATE_PATH}/{code}/analytics")
+-        self.assert_json(reply, 200, {"code": code, "redirectCount": count})
++        days = checked_days(json.loads(reply[2]), count)
++        self.assert_json(reply, 200, {"code": code, "redirectCount": count, "days": days})
+         self.assertIs(type(json.loads(reply[2])["redirectCount"]), int)
+
+     def delete_codes(self, *codes):
+diff --git a/acceptance/test_expiration_upgrade.py b/acceptance/test_expiration_upgrade.py
+index 0ebf3f1..856777d 100644
+--- a/acceptance/test_expiration_upgrade.py
++++ b/acceptance/test_expiration_upgrade.py
+@@ -22,6 +22,7 @@ import time
+ import unittest
+ from urllib.parse import quote
+
++from operator_daily_contract import checked_days
+ from test_greenfield_contract import CREATE_PATH, HOST, PSQL, require_test_database
+
+
+@@ -34,6 +35,8 @@ DESTINATIONS = ("https://example.invalid/expiring?q=old#top",
+ PARENT_RELATIONS = [["short_links", "r"], ["short_links_pkey", "i"]]
+ UPGRADED_RELATIONS = [["short_link_expirations", "r"],
+                       ["short_link_expirations_pkey", "i"], *PARENT_RELATIONS]
++ANALYTICS_RELATIONS = [["short_link_daily_redirects", "r"], ["short_link_daily_redirects_pkey", "i"],
++                       *UPGRADED_RELATIONS]
+
+
+ def require(condition, message):
+@@ -178,7 +181,7 @@ class UpgradeFixture:
+
+     def schema(self, database, upgraded=False):
+         relations = self.relations(database)
+-        require(relations == (UPGRADED_RELATIONS if upgraded else PARENT_RELATIONS),
++        require(relations == (ANALYTICS_RELATIONS if upgraded else PARENT_RELATIONS),
+                 f"Unexpected tables or indexes on {database}: {relations}")
+         parent = self.columns(database, "short_links")
+         require(parent == [["code", "character varying(8)", "C", True, None],
+@@ -352,10 +355,13 @@ class UpgradeFixture:
+         evidence("redirect response", {"status": status, "code": code, "location": destination,
+                                        "cache_control": headers["Cache-Control"]})
+
+-    def analytics(self, port, counts):
++    def analytics(self, port, counts, *, upgraded=False):
+         for code, count in zip(self.codes, counts):
+             actual = self.json_response(self.request(port, "GET", f"{CREATE_PATH}/{code}/analytics"), 200)
+-            require(actual == {"code": code, "redirectCount": count}
++            expected = {"code": code, "redirectCount": count}
++            if upgraded:
++                expected["days"] = checked_days(actual, count, end=self.clock.read_text().strip()[:10])
++            require(actual == expected
+                     and type(actual["redirectCount"]) is int, "Unexpected analytics response")
+             evidence("analytics response", {"status": 200, "body": actual})
+
+@@ -438,7 +444,7 @@ class ExpirationUpgrade(unittest.TestCase):
+                                            "cache_control": expired[1]["Cache-Control"], "clock": EXPIRY})
+             f.check_rows(f.success, (3, 0))
+             f.redirect(port, control, DESTINATIONS[1])
+-            f.analytics(port, (3, 1))
++            f.analytics(port, (3, 1), upgraded=True)
+         f.schema(f.success, upgraded=True)
+         f.check_rows(f.success, (3, 1))
+         self.assertEqual(f.expirations(f.success), {code: EXPIRY})
+diff --git a/acceptance/test_shortener_limits.py b/acceptance/test_shortener_limits.py
+index 1b62eb3..dd93de3 100644
+--- a/acceptance/test_shortener_limits.py
++++ b/acceptance/test_shortener_limits.py
+@@ -12,6 +12,7 @@ import tempfile
+ import time
+ import unittest
+
++from operator_daily_contract import checked_days
+ from test_greenfield_contract import (
+     CREATE_PATH, HOST, PSQL, require_test_database, stored_rows,
+ )
+@@ -110,7 +111,8 @@ class ShortenerLimits(unittest.TestCase):
+
+     def assert_analytics(self, code, count):
+         reply = self.request("GET", f"{CREATE_PATH}/{code}/analytics")
+-        self.assert_json(reply, 200, {"code": code, "redirectCount": count})
++        days = checked_days(json.loads(reply[2]), count)
++        self.assert_json(reply, 200, {"code": code, "redirectCount": count, "days": days})
+         self.assertIs(type(json.loads(reply[2])["redirectCount"]), int)
+
+     def assert_redirect(self, code, destination):
