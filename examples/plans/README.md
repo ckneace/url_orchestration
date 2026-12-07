@@ -4,6 +4,19 @@ Each plan records the API, schema, task dependencies, file ownership and accepta
 
 The three released scenarios produced a Spring Boot service backed by PostgreSQL and a React client for manual testing. The Python graph plans from the selected code revision, dispatches independent assignments together, joins their results, and runs the build and HTTP checks against real databases. Operators review the API and schema before implementation and the exact tested commit before release. The graph allows one repair after a failed validation. A second failure restores the run checkout to its starting revision. [Workflow and setup](../../README.md) · [Recorded decisions, checks and release revisions](execution.json)
 
+## Assignment checkpoints
+
+| Checkpoint | What a reviewer can verify |
+| --- | --- |
+| Understand the requirement | The analytics run records the planner’s question, the operator’s answer, and a second design decision to return seven UTC days and the lifetime total from one endpoint. [Decision history](execution.json) |
+| Decompose the work | Each plan lists task owners, files, dependencies and acceptance checks. The greenfield run executed implementation and HTTP test work in parallel, then waited for their results before completing documentation. [Greenfield plan](01-greenfield.json) |
+| Reason about existing code | The expiration plan identifies the existing request path, storage and tests affected by the change. The upgrade test seeds data with the previous executable and exercises it with the new one. [Brownfield plan](02-expiration.json) |
+| Coordinate and replan | The persisted graph routes work through clarification, design, implementation, validation, repair and release. Workflow tests exercise a design change after implementation, including fresh approval, recomputing dependent work and retaining unrelated results. [Graph](../../orchestration/graph.py) · [Replanning tests](../../tests/test_repair_replan.py) |
+| Produce a runnable result | The three tagged releases deliver the service, API and schema changes, tests and service documentation. The latest release includes the React testing page. [Setup and architecture](https://github.com/ckneace/url_orchestration/blob/main/README.md) · [Release records](execution.json) |
+| Validate and recover | Packaged HTTP and PostgreSQL checks cover upgrades, concurrent redirects and failed writes. One expiration run recovered after one repair. An earlier attempt exhausted its repair and verified restoration of its starting Git revision. [Results and reliability metrics](#observed-workflow-metrics) |
+| Keep high-impact decisions under human control | All three runs record design approval before implementation and release approval on the commit that passed validation. Workers receive a scoped assignment. Tests exercise stale approvals, unauthorized file changes and tampered artifacts. [Approval records](execution.json) · [Workflow tests](../../tests/test_workflow.py) · [File and artifact checks](../../tests/test_runtime.py) |
+| Explain engineering decisions and limits | The summary records design rationale, migration assumptions, concurrency limits and local audit storage. It reports release success, retry and rollback frequency, repair time and elapsed time including human review. [Trade-offs](#design-trade-offs-and-operating-limits) · [Measurements](#observed-workflow-metrics) |
+
 ## Greenfield — build the shortener
 
 The planner started from a Java-free scaffold at `57fef0b`. Design review `p1-59b92163212e` approved Base62 link creation, redirects, lifetime counts and rate limiting. Implementation and packaged HTTP tests ran in parallel. JUnit work followed implementation. Documentation depended on all three tasks. [Reviewed greenfield plan](01-greenfield.json)
