@@ -16,6 +16,8 @@ Use the Maven Wrapper for builds and JUnit for Java tests. Exercise service rule
 
 In the greenfield plan's overview, trace one create request through the proposed controller, service, repository insert and response record. Name the test that exercises that path on the packaged service. Read the committed HTTP tests before assigning new coverage. Add cases for behavior they do not already exercise.
 
+When implementation and JUnit tasks run in parallel, include the constructor and method signatures their code shares in both assignments. If those signatures will be decided during implementation, make the white-box tests depend on that implementation. Packaged HTTP tests can proceed independently against the approved API.
+
 For each operation that changes durable state, identify the invariant, the database operation or transaction that protects it, and the point at which the client can receive success. Specify the HTTP response and the allowed state change if storage refuses the operation. Use a database constraint or atomic statement when it directly expresses the rule.
 
 Bound waits and retries, and state what each limit covers. Map expected storage failures to stable public responses at the application boundary. Keep unexpected failures diagnosable with a safe error category. Request diagnostics should use the route template, status and elapsed time. Omit destinations, bodies and raw database messages.
