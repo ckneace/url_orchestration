@@ -2,6 +2,10 @@
 
 “Build a URL shortener. I can create a short link, follow it, and see its total number of successful redirects. My links and counts survive restart.”
 
+## Java layout
+
+Show the `controller`, `service`, `repository` and `model` packages in the plan. Put `ShortLinkRepository` beside its JDBC implementation in `repository`, and put every Java record in `model`. Keep `ShortenerConfiguration` focused on the SQLite `DataSource`. Discover the service and rate limiter as Spring components and preserve deterministic unit-test constructors.
+
 ## HTTP and storage
 
 - `POST /api/urls` accepts an `application/json` object with one string field `url`. After insertion commits, return 201 with JSON fields `code`, `url` (the submitted destination) and `shortUrl` (a usable absolute short link). Build `shortUrl` from the configured HTTP(S) origin `SHORTENER_PUBLIC_BASE_URL` and the code. The default origin is `http://127.0.0.1:8080`. Set it to the client-facing origin in other environments. Request host and forwarding headers must have no effect on the returned origin.

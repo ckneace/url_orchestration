@@ -6,7 +6,14 @@ Write plans, service documentation and release notes for the engineers who will 
 
 ## Application
 
-Build one independently runnable Spring Boot service. Use constructor injection. Keep the domain model independent of Spring and JDBC. Put HTTP mapping in controllers, business rules in services and SQL in a JDBC implementation behind a repository interface. Use the names ShortLinkController, ShortLinkService, ShortLinkRepository, JdbcShortLinkRepository and ShortLink where they fit.
+Build one independently runnable Spring Boot service. Use constructor injection and the following packages under `com.example.shortener`.
+
+- `controller` owns HTTP handlers, filters and error mapping.
+- `service` owns use cases, code generation and rate limiting.
+- `repository` contains both `ShortLinkRepository` and `JdbcShortLinkRepository`. Keep SQL in the JDBC implementation.
+- `model` contains all Java records, including `ShortLink`, request and response records, and any internal value records. Keep these types independent of Spring and JDBC.
+
+Use Spring component discovery and constructor injection for application-owned services and repositories. In `ShortenerConfiguration`, keep the explicit `DataSource` bean that configures the SQLite connection pool. Keep random code generation and monotonic time replaceable in unit tests.
 
 Return named Java records for the create and analytics responses so a reader can see each public field in one place. Keep the endpoint methods short enough to follow from request to service call to response. Use a shared error mapping when several endpoints handle the same failure.
 
