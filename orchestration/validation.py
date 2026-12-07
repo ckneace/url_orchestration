@@ -147,8 +147,11 @@ def validate(checkout: Path, evidence_dir: Path, baseline_revision: str | None =
                 old = work / "baseline"
                 clone(old, baseline_revision, "baseline")
                 if needs_baseline or _requires_baseline(old / "acceptance"):
-                    run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"],
-                        old, database_env("baseline-package"))
+                    if analytics:
+                        junit(old, "baseline-junit", "verify")
+                    else:
+                        run("baseline-package", ["./mvnw", "-B", "-ntp", "-DskipTests", "package"],
+                            old, database_env("baseline-package"))
                     jars["URLSHORTENER_BASELINE_JAR"] = str(_jar(old))
                 if analytics:
                     for module in ("test_daily_analytics.py", "test_daily_analytics_upgrade.py"):
