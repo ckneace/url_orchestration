@@ -118,25 +118,24 @@ Production uses `Clock.systemUTC()`. For disposable testing, set `SPRING_PROFILE
 
 ## Packaged validation
 
-Point `URLSHORTENER_JAR` to the built candidate and `URLSHORTENER_TEST_DIR` to a writable disposable directory. Set the standard Spring datasource variables and the corresponding libpq `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and password settings (`PGPASSWORD` or a password file). `SHORTENER_TEST_DATABASE`, `PGDATABASE` and the JDBC database name must match. The upgrade fixture pins libpq to the validated `127.0.0.1` endpoint and uses the datasource password. Put `psql`, `pg_dump` and `pg_restore` on `PATH`.
-
-Both upgrade modules declare `BASELINE_REQUIRED = True`. Build their baseline JARs separately from the indicated revisions and point the shell variables used below to those artifacts. Give each module a disposable role with database creation rights or a distinct set of fresh, empty databases through `SHORTENER_UPGRADE_SOURCE_DB`, `SHORTENER_UPGRADE_SUCCESS_DB` and `SHORTENER_UPGRADE_RECOVERY_DB`. Keep the source and both targets separate from the shared validation database. The fixtures populate the source with the old executable, dump it and restore the copies before candidate startup.
-
-Use the operator-approved candidate validation copy for the frozen tests. The checkout versions of `test_shortener_limits.py`, `test_expiration.py` and `test_expiration_upgrade.py` still assert the old two-field analytics response. The frozen expiration upgrade also expects a relation inventory without the daily table and its primary key index. The candidate assertions need the approved analytics shape and schema inventory while the old executable's assertions retain its original contract.
-
-From the repository root, run the Python standard-library suite in separate invocations so each upgrade selects its own baseline.
+From a full clone on `main`, use the Python environment, JDK 21 and PostgreSQL tools in the [setup instructions](../README.md#set-up). The validator starts a private PostgreSQL instance, builds the candidate and historical JARs, runs JUnit and exercises the packaged service over HTTP. Run it as a user who can start PostgreSQL locally. The log directory it prints is unique to this invocation.
 
 ```sh
-export URLSHORTENER_JAR="$PWD/target/shortener-0.1.0-SNAPSHOT.jar"
-export URLSHORTENER_TEST_DIR="$(mktemp -d)"
-python3 -m unittest -v acceptance.test_greenfield_contract acceptance.test_shortener_limits acceptance.test_expiration acceptance.test_daily_analytics
+.venv/bin/python - <<'PYTHON'
+from pathlib import Path
+from tempfile import mkdtemp
 
-# Expiration baseline ebcdaa338d084b3e56145a2a70b0977a500f95bc
-URLSHORTENER_BASELINE_JAR="$EXPIRATION_BASELINE_JAR" python3 -m unittest -v acceptance.test_expiration_upgrade
+from orchestration.validation import validate
 
-# Analytics baseline 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911
-URLSHORTENER_BASELINE_JAR="$ANALYTICS_BASELINE_JAR" python3 -m unittest -v acceptance.test_daily_analytics_upgrade
+logs = Path(mkdtemp(prefix="shortener-validation-"))
+print(f"Validation logs: {logs}", flush=True)
+result = validate(Path.cwd(), logs, "1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911")
+print(result["checks"], result["output"])
+raise SystemExit(0 if result["ok"] else 1)
+PYTHON
 ```
+
+The command uses the source revision where analytics planning began. The v1 executable creates data for the expiration upgrade test. The v2 executable creates data for the analytics upgrade. Each historical executable keeps its original response contract. The validator applies the reviewed analytics expectations to temporary copies of the regression fixtures when testing the new candidate. A later contract change needs its own reviewed expectations and baseline selection.
 
 Keep the original redirect, exact-case, lifetime, expiration and lock recovery checks in validation. In particular, `test_patch_races_redirects` reconciles each `302` and `410` with the persisted lifetime delta, and `test_redirect_waits_across_expiry` exercises a single blocked redirect reaching its expiry before the lock releases. The analytics modules add the following acceptance conditions.
 
@@ -150,7 +149,7 @@ Keep the original redirect, exact-case, lifetime, expiration and lock recovery c
 | `test_migration_preserves_data_and_counts_survive_restart` | Restore two old links at lifetime counts 2 and 0 with an existing expiration. Check the empty daily table, then one live redirect and one expired redirect after restart at the deadline. Expect final lifetime counts 3 and 0 and a single daily count of one. |
 | `test_startup_refusal_leaves_restore_intact_and_recovers` | Hold `SHARE` on the old parent in a separate restored copy. Check that startup fails before readiness, the two original rows and expiration survive and no daily relation exists. Release the lock, restart the candidate and check a redirect updates both counters. |
 
-These are acceptance conditions. Observed concurrency, refusal, recovery and upgrade results were unavailable in this checkout. Retain the validator output with the tested candidate and baseline revisions, sample sizes, fault and clock conditions, HTTP responses, persisted state and measured times.
+Release validation at `e207687` passed 19 candidate JUnit tests and 24 candidate HTTP tests. All 32 concurrent redirects returned 302 and both counters remained at 32 after restart. The v2 upgrade retained lifetime counts of 2 and 0. One successful post-upgrade redirect changed them to 3 and 0 and created one dated count. A refused migration preserved the original data and startup succeeded after the lock was released. The [execution record](../examples/plans/execution.json) contains the validation results and release decision.
 
 ## Rollout, backup and recovery
 
