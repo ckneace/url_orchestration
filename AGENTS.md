@@ -2,6 +2,8 @@
 
 Use the current requirement and the approved task contract. Record user-visible behavior in acceptance checks. Keep changes small enough for a Java engineer to explain.
 
+Write plans, service documentation and release notes for the engineers who will operate and maintain the service. Describe configuration, verified behavior and operating limits.
+
 ## Application
 
 Build one independently runnable Spring Boot service. Use constructor injection. Keep the domain model independent of Spring and JDBC. Put HTTP mapping in controllers, business rules in services and SQL in a JDBC implementation behind a repository interface. Use the names ShortLinkController, ShortLinkService, ShortLinkRepository, JdbcShortLinkRepository and ShortLink where they fit.

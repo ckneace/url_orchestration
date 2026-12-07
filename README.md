@@ -18,7 +18,7 @@ Pytest exercises the Python workflow. During validation, the runner uses `unitte
 
 ## Run and review
 
-For the three-branch demo, start at the repository root on `main`. The `greenfield` branch supplies the Java-free baseline. Each start resolves its base to a full commit ID and takes one requirement. Keep the same run ID across reviews.
+Start at the repository root on `main`. The `greenfield` branch supplies the Java-free baseline. Each start resolves its base to a full commit ID and takes one requirement. Keep the same run ID across reviews.
 
 ```sh
 .venv/bin/python -m orchestration.cli start --run-id live-greenfield --base greenfield --requirement examples/01-greenfield.md
@@ -31,10 +31,17 @@ The CLI prints the question, a path to the full plan and a copyable resume comma
 git -C .runs/live-greenfield/checkout diff origin/greenfield HEAD -- src pom.xml acceptance docs
 ```
 
-In the local demo, run `.venv/bin/python .runs/promote-demo.py greenfield` after release approval to move the accepted result to `main` and `brownfield` and tag it `v1-greenfield`. Start the existing-link change from that tag and review the schema proposal before implementation. After approving the expiration release, promote it with the same helper and the `brownfield` argument. Run the ambiguous request against the resulting `v2-expiration` tag.
+After approving the greenfield release, run the promotion command from `main`. It verifies that the approval and passing validation identify the same commit, advances `main` and `brownfield` to it, and creates the `v1-greenfield` tag.
 
 ```sh
+.venv/bin/python -m orchestration.promote greenfield
 .venv/bin/python -m orchestration.cli start --run-id live-brownfield --base v1-greenfield --requirement examples/02-expiration.md
+```
+
+Review the expiration migration before implementation. After approving the release, promote it and start the analytics change from the resulting `v2-expiration` tag.
+
+```sh
+.venv/bin/python -m orchestration.promote brownfield
 .venv/bin/python -m orchestration.cli start --run-id live-analytics --base v2-expiration --requirement examples/03-analytics.md
 .venv/bin/python -m orchestration.cli metrics
 ```
@@ -47,7 +54,7 @@ On a planner or provider interruption, fix the reported issue and retry the same
 
 ## Run the reviewed application
 
-After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. In the three-branch demo, promotion advances `main` to that SHA. Build and launch from the promoted project root. The generated docs/service.md describes the agreed HTTP contract.
+After release approval, the workflow records the validated SHA under `codex/reviewed/<run-id>`. Promotion advances `main` to that SHA. Build and launch from the promoted project root. The generated docs/service.md describes the agreed HTTP contract.
 
 ```sh
 ./mvnw clean verify
