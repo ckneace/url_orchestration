@@ -1,6 +1,6 @@
 # URL shortener engineering workflow
 
-This project starts with a bootable Java scaffold. A local LangGraph run turns one Markdown requirement into a reviewed Git commit. Each approved release gets its own local branch. The Spring Boot service can run on its own.
+This project starts with the Maven build configuration and a Python workflow. The first planner inspects the checkout and proposes a service design. Java generation begins only after a human approves that plan. Each approved release gets its own local branch, where the Spring Boot service can run on its own.
 
 ## Set up
 
