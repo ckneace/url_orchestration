@@ -1,0 +1,113 @@
+{
+  "overview": "At baseline 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911, ShortLinkController charges the shared read quota and calls ShortLinkService.analytics, which uses JdbcShortLinkRepository.find to read public.short_links and returns code and redirectCount in ShortLinkAnalyticsResponse. The packaged redirect locks the exact parent row, reads public.short_link_expirations in a fresh READ COMMITTED statement, samples the service clock and commits the lifetime increment before returning 302. Extend that transaction to record the same redirect in a UTC day bucket. Extend the existing analytics response with seven daily counts from the same database snapshot as the lifetime total. Legacy redirects remain in the lifetime total, and the baseline has no dates to assign them to daily buckets. Implementation and black-box acceptance can start in parallel after contract approval. Design review must also approve a revision of the operator-owned frozen validation inputs. The original test_shortener_limits.py and test_expiration.py assert exact two-field analytics bodies, and test_expiration_upgrade.py asserts that shape and an exact relation inventory on successful candidate startup. The original suite will fail against the intended contract. Keep those committed files intact in the coding assignment. In the reviewed validation copy, update only the affected candidate assertions to expect the extended body and the daily table and index. Keep the v1 assertions, expiration DDL refusal and rollback checks, and all redirect, expiration, lifetime, quota, case and restart assertions. The original test_greenfield_contract.py reads the two existing fields individually and remains compatible. Run the expiration-upgrade module with its pinned v1 artifact at ebcdaa338d084b3e56145a2a70b0977a500f95bc and the new analytics-upgrade module with the artifact at 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911 in separate validator invocations. Approval and installation of the revised frozen validation inputs are required for a passing release gate. This plan is based on read-only inspection. No validation runs have been performed.",
+  "api": "Public GET /api/urls/{code}/analytics returns 200 application/json with exactly code (string), redirectCount (integer lifetime total) and days (array). Each day has exactly date (ISO UTC calendar date, YYYY-MM-DD for ordinary four-digit years) and redirectCount (integer). Return exactly seven consecutive dates in ascending order, ending on the UTC date sampled once for the read. Fill missing buckets with zero and exclude dates outside the range, including future buckets after a clock correction. Lifetime includes all committed redirects, including pre-upgrade redirects and redirects outside the window. Lookup is exact-case and works for expired links. Analytics is read-only and requires no operator credential. This is the sole analytics route. It shares the redirect peer read quota and charges before lookup. HEAD returns empty 405 with Allow: GET before charging quota or touching storage. Application errors use application/json with exactly {\"error\":\"identifier\"} and no Location. For GET, return 404 not_found on a miss, 429 rate_limited with positive integer Retry-After seconds on quota denial, 503 storage_busy on SQLSTATE 55P03 and 500 internal_error on unexpected failure. Live GET /{code} returns 302 with the original Location and Cache-Control: no-store after both increments commit. Missing and expired redirects return 404 not_found and 410 expired respectively. Expired responses retain Cache-Control: no-store. Missing, expired, throttled, HEAD and refused redirects increment neither counter. Refused redirect storage operations roll back before returning 503 storage_busy for 55P03 or 500 internal_error for other failures.",
+  "schema": "Human approval is required for exactly one new DDL statement in schema-analytics.sql, CREATE TABLE IF NOT EXISTS public.short_link_daily_redirects, including its columns, constraints and implicit primary key index. Define code varchar(8) COLLATE \"C\" NOT NULL REFERENCES public.short_links(code) ON DELETE CASCADE, redirect_date date NOT NULL, redirect_count bigint NOT NULL CHECK (redirect_count > 0), and PRIMARY KEY (code, redirect_date). The primary key provides the sole new index. All three columns have no defaults. Append the script to Spring SQL initialization after the two released scripts. Keep both released scripts intact. The existing parent bigint redirect_count retains NOT NULL, DEFAULT 0 and its nonnegative check, and expiration remains in its existing child table. The new table starts empty. No backfill or rewrite occurs. Existing destinations, lifetime counts and expiration values survive the upgrade. Creation inserts only the parent at count zero and returns 201 after commit. PATCH changes only expiration under the existing parent lock and returns 200 after commit. Their storage refusals leave durable state unchanged and retain their existing error mapping. A live packaged redirect samples the injected UTC clock after locking the parent and reading expiration, uses the same instant for the expiry decision and UTC date, increments the parent, and atomically inserts daily count 1 or increments the existing bucket with ON CONFLICT in the same READ COMMITTED transaction. Both writes commit before 302 or roll back together. Read the parent and bounded day range with one parent-anchored SQL statement so both counts share a snapshot and a link with no buckets remains distinguishable from a missing link. Storage grows with distinct active days per link. Startup DDL needs CREATE on public and REFERENCES on the parent or equivalent ownership, and takes a parent lock that conflicts with SHARE. DDL refusal aborts startup before readiness and creates no partial daily relation. Runtime requires SELECT, INSERT and UPDATE on the daily table. Restart against a compatible schema preserves counts. SHORTENER_LOCK_TIMEOUT_MS defaults to 5000 ms per lock acquisition and Hikari checkout is limited separately to 2000 ms. Neither bounds total request time. Redirect and analytics perform zero automatic retries.",
+  "inspected_files": [
+    "pom.xml",
+    "docs/service.md",
+    "acceptance/test_expiration.py",
+    "acceptance/test_expiration_upgrade.py",
+    "acceptance/test_greenfield_contract.py",
+    "acceptance/test_shortener_limits.py",
+    "src/main/java/com/example/shortener/ShortenerApplication.java",
+    "src/main/java/com/example/shortener/ShortenerConfiguration.java",
+    "src/main/java/com/example/shortener/controller/ApiErrorHandler.java",
+    "src/main/java/com/example/shortener/controller/ShortLinkController.java",
+    "src/main/java/com/example/shortener/controller/ShortenerRequestFilter.java",
+    "src/main/java/com/example/shortener/model/ApiError.java",
+    "src/main/java/com/example/shortener/model/CreateShortLinkRequest.java",
+    "src/main/java/com/example/shortener/model/CreateShortLinkResponse.java",
+    "src/main/java/com/example/shortener/model/RedirectResult.java",
+    "src/main/java/com/example/shortener/model/ShortLink.java",
+    "src/main/java/com/example/shortener/model/ShortLinkAnalyticsResponse.java",
+    "src/main/java/com/example/shortener/model/UpdateExpirationRequest.java",
+    "src/main/java/com/example/shortener/model/UpdateExpirationResponse.java",
+    "src/main/java/com/example/shortener/repository/ExpirationRepository.java",
+    "src/main/java/com/example/shortener/repository/JdbcShortLinkRepository.java",
+    "src/main/java/com/example/shortener/repository/ShortLinkRepository.java",
+    "src/main/java/com/example/shortener/service/Base62CodeGenerator.java",
+    "src/main/java/com/example/shortener/service/FileUtcClock.java",
+    "src/main/java/com/example/shortener/service/RateLimiter.java",
+    "src/main/java/com/example/shortener/service/ShortLinkService.java",
+    "src/main/resources/application.properties",
+    "src/main/resources/schema-expiration.sql",
+    "src/main/resources/schema.sql",
+    "src/test/java/com/example/shortener/WriterRecoveryTest.java",
+    "src/test/java/com/example/shortener/repository/JdbcExpirationRepositoryTest.java",
+    "src/test/java/com/example/shortener/repository/JdbcShortLinkRepositoryTest.java",
+    "src/test/java/com/example/shortener/service/RateLimiterTest.java",
+    "src/test/java/com/example/shortener/service/ShortLinkExpirationTest.java",
+    "src/test/java/com/example/shortener/service/ShortLinkServiceTest.java"
+  ],
+  "question": "",
+  "tasks": [
+    {
+      "id": "implement-daily-analytics",
+      "role": "implementation",
+      "description": "Extend the existing JDK 21 Spring Boot service using component discovery and constructor injection under com.example.shortener. Keep routing and shared error mapping in controller, UTC time and use cases in service, interfaces and SQL in repository with SQL in JdbcShortLinkRepository, and the expanded ShortLinkAnalyticsResponse and DailyRedirectCount records in model without Spring or JDBC dependencies. Preserve existing legacy service constructors and repository methods exercised by JUnit. Public exact-case GET /api/urls/{code}/analytics returns 200 application/json with exactly code, integer lifetime redirectCount and days, an array of seven ascending consecutive UTC dates ending on the single sampled read date. Each object has exactly date and integer redirectCount. Fill gaps with zero and exclude out-of-window dates. Legacy counts stay in the lifetime total. Use one parent-anchored statement with a bounded daily range for a coherent snapshot. Analytics reads expired links, needs no operator credential, and charges the shared read quota before lookup. HEAD returns empty 405 with Allow: GET before quota or storage. Return JSON with exactly error and no Location for 404 not_found, 429 rate_limited with positive integer Retry-After seconds, 503 storage_busy for SQLSTATE 55P03 and 500 internal_error for unexpected failure. Keep only the existing analytics route. For live redirects, reuse the parent lock and separate expiry read in READ COMMITTED and sample the clock once afterward for both expiration and UTC date. Increment lifetime and upsert the day atomically in that transaction. Return 302 with the original Location and Cache-Control: no-store after commit. Missing and expired redirects return 404 not_found and 410 expired and write nothing. Retain no-store for expired redirects. Refused writes roll back both counters before the same storage error mapping. Keep create and PATCH semantics. After schema approval, append schema-analytics.sql after the released scripts and create public.short_link_daily_redirects with code varchar(8) COLLATE \"C\" NOT NULL referencing public.short_links(code) ON DELETE CASCADE, redirect_date date NOT NULL, redirect_count bigint NOT NULL CHECK (redirect_count > 0), and PRIMARY KEY (code, redirect_date) as the sole index. All columns have no defaults. Keep existing data intact and initialization fail-fast, with an empty daily table on upgrade. Keep the explicit pool bound through SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD. Preserve SHORTENER_LOCK_TIMEOUT_MS default 5000 per lock acquisition, 2000 ms checkout, zero automatic redirect or analytics retries, and SHORTENER_READ_BURST and SHORTENER_READ_REFILL_PER_MINUTE. Keep safe route-template, status, elapsed-time and error category diagnostics.",
+      "depends_on": [],
+      "files": [
+        "src/main/java/com/example/shortener/controller/ShortLinkController.java",
+        "src/main/java/com/example/shortener/model/ShortLinkAnalyticsResponse.java",
+        "src/main/java/com/example/shortener/model/DailyRedirectCount.java",
+        "src/main/java/com/example/shortener/repository/ExpirationRepository.java",
+        "src/main/java/com/example/shortener/repository/ShortLinkRepository.java",
+        "src/main/java/com/example/shortener/repository/JdbcShortLinkRepository.java",
+        "src/main/java/com/example/shortener/service/ShortLinkService.java",
+        "src/main/resources/application.properties",
+        "src/main/resources/schema-analytics.sql"
+      ],
+      "acceptance": [
+        "Use JDK 21 and the disposable SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD to run ./mvnw clean verify with the acceptance task's WriterRecoveryTest update. Launch with java -jar target/shortener-0.1.0-SNAPSHOT.jar.",
+        "Packaged analytics returns the exact three fields and the seven UTC buckets, with the specified quota, HEAD and error behavior. Both counters advance on a committed live redirect and neither advances on a refusal.",
+        "Existing repository and service tests keep their current constructors and methods. The packaged validation gate runs with the operator-approved frozen validation assertions and each upgrade module's pinned baseline."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    },
+    {
+      "id": "verify-daily-analytics",
+      "role": "acceptance",
+      "description": "Add Python stdlib unittest modules alongside the committed checks. Launch java -jar using URLSHORTENER_JAR in a private subdirectory of URLSHORTENER_TEST_DIR, loopback SERVER_ADDRESS, disposable SERVER_PORT and matching SHORTENER_PUBLIC_BASE_URL. Verify disposable database identity using SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD and existing psql conventions. Control UTC with SPRING_PROFILES_ACTIVE=expiration-test and atomic replacements of SHORTENER_TEST_CLOCK_FILE. Use SHORTENER_OPERATOR_TOKEN for expiry setup and SHORTENER_READ_BURST, SHORTENER_READ_REFILL_PER_MINUTE and SHORTENER_LOCK_TIMEOUT_MS for controlled quotas and contention. Use bounded waits and own the fixture rows or databases. Extend WriterRecoveryTest using JSON assertions independent of the Java record constructor. Keep its create and redirect refusal and recovery checks, compare code and lifetime count, and confirm the single recovered redirect is recorded in the seven-day response. Public exact-case GET /api/urls/{code}/analytics is the only analytics route and returns 200 application/json with exactly code, integer lifetime redirectCount and days. Each day contains exactly date and integer redirectCount. The seven ascending UTC dates end today, fill gaps with zero and exclude out-of-window buckets. Reads work for expired links, require no credential, never write and share the redirect peer read quota before lookup. HEAD returns empty 405 with Allow: GET without quota charge. Error bodies have exactly error and no Location for 404 not_found, 429 rate_limited with positive integer Retry-After seconds, 503 storage_busy for 55P03 and 500 internal_error. Live GET /{code} returns 302 with original Location and Cache-Control: no-store after both counts commit. Check no increment on 404, 410, 429, HEAD or storage refusal and retain no-store for 410. Assert public.short_link_daily_redirects has no defaults on code varchar(8) COLLATE \"C\" NOT NULL, redirect_date date NOT NULL or redirect_count bigint NOT NULL CHECK (redirect_count > 0), and has the composite primary key as sole index and cascading parent foreign key. Set BASELINE_REQUIRED = True at module level in test_daily_analytics_upgrade.py. Use URLSHORTENER_BASELINE_JAR at 1d4361ad36ee2aa09a0c5184ac5b646a9a9a8911 and verify URLSHORTENER_BASELINE_REVISION when supplied. Populate the database with the old executable via create, redirect and operator PATCH, stop it, and dump and restore to isolated disposable targets. Keep the original frozen modules intact. Design review must approve exact candidate analytics checks in test_shortener_limits.py, test_expiration.py and test_expiration_upgrade.py and the successful candidate relation inventory in test_expiration_upgrade.py. Preserve its v1 response and schema assertions and its expiration lock failure and recovery checks. Run that module separately with ebcdaa338d084b3e56145a2a70b0977a500f95bc.",
+      "depends_on": [],
+      "files": [
+        "acceptance/test_daily_analytics.py",
+        "acceptance/test_daily_analytics_upgrade.py",
+        "src/test/java/com/example/shortener/WriterRecoveryTest.java"
+      ],
+      "acceptance": [
+        "Run ./mvnw clean verify and use python3 -m unittest discover -s acceptance -p test_daily_analytics.py -v and python3 -m unittest discover -s acceptance -p test_daily_analytics_upgrade.py -v with the candidate and the appropriate baseline, then run the remaining reviewed modules with the operator-approved validation copy and their required artifacts. Retain sanitized evidence with response checks, persisted state, sample sizes, clock instants and lock settings.",
+        "Use controlled UTC instants to check a new zero-count link, redirects across midnight, the oldest included date, the preceding excluded date, zero-filled gaps and an out-of-window redirect still included in lifetime. Check exact-case isolation, expired-link analytics, quota ordering for HEAD and misses, and 429 without writes.",
+        "Send 32 same-link redirects with eight workers at a fixed UTC instant. Check every 302 and header, the matching lifetime and daily increments in PostgreSQL, and persistence after restart. Observe a redirect waiting on a parent row lock, advance the clock across midnight, then release the lock and prove the redirect lands in the date sampled after acquiring it.",
+        "Force a conflicting daily-table write lock with SHORTENER_LOCK_TIMEOUT_MS=250 and an unexpected daily upsert refusal with a fixture-scoped trigger. Check the respective 503 and 500, no Location and unchanged durable counts. Release each condition and prove exactly one increment in both counters on retry. Force analytics 503 with a conflicting table lock, release it and prove the same counts can be read.",
+        "On restored old-executable data, verify exact daily schema and empty initial buckets, preserved destinations, expirations and lifetime totals, zero-filled recent history, then one dated redirect and persistence across restart. On a separate restore, hold parent SHARE, observe schema-analytics.sql startup refusal with 55P03 and no readiness or partial daily relation, compare old data to its pre-failure snapshot, release the lock and prove startup and counting recover."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    },
+    {
+      "id": "document-daily-analytics",
+      "role": "documentation",
+      "description": "Update docs/service.md for operators. Document the sole public analytics endpoint GET /api/urls/{code}/analytics with a complete 200 application/json example containing exactly code, integer lifetime redirectCount and days, with exactly date and integer redirectCount per day. Describe seven ascending UTC dates through today, zero-filled gaps, the exclusion of out-of-window buckets and pre-upgrade redirects represented in lifetime only. Describe exact case, expired-link reads, shared read quota, empty HEAD 405 with Allow: GET and JSON with exactly error and no Location for 404 not_found, 429 rate_limited with positive integer Retry-After seconds, 503 storage_busy for SQLSTATE 55P03 and 500 internal_error. Explain the post-lock UTC sample, atomic lifetime and UTC bucket increments before 302, original Location and Cache-Control: no-store, and no increments on missing, expired or refused redirects. Document schema-analytics.sql after the two released scripts. Define public.short_link_daily_redirects with code varchar(8) COLLATE \"C\" NOT NULL, redirect_date date NOT NULL, redirect_count bigint NOT NULL CHECK (redirect_count > 0), no defaults, the composite primary key as sole index and cascading parent foreign key. Explain preservation of existing rows and expirations, no backfill, growth with active days, parent lock and startup privileges, fail-fast startup and recovery, and runtime SELECT, INSERT and UPDATE permissions. Document SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD, SHORTENER_PUBLIC_BASE_URL, SERVER_ADDRESS, SERVER_PORT, SHORTENER_OPERATOR_TOKEN, SHORTENER_READ_BURST, SHORTENER_READ_REFILL_PER_MINUTE, and SHORTENER_LOCK_TIMEOUT_MS with its 5000 ms per-acquisition default and separate 2000 ms pool checkout. Explain zero automatic redirect and analytics retries and the absence of a whole-request deadline from those limits. Document SPRING_PROFILES_ACTIVE=expiration-test and SHORTENER_TEST_CLOCK_FILE for disposable testing, and the controller, service, repository and model responsibilities under com.example.shortener.",
+      "depends_on": [
+        "implement-daily-analytics",
+        "verify-daily-analytics"
+      ],
+      "files": [
+        "docs/service.md"
+      ],
+      "acceptance": [
+        "Examples match the validated field names, UTC dates, legacy lifetime behavior, status codes and error responses. Document the approved migration and its operating limits.",
+        "Include JDK 21, ./mvnw clean verify, java -jar target/shortener-0.1.0-SNAPSHOT.jar, and Python stdlib unittest invocation instructions with URLSHORTENER_JAR, URLSHORTENER_TEST_DIR, disposable database settings and separate URLSHORTENER_BASELINE_JAR selections for the two upgrade modules. Record only observed concurrency, refusal, recovery and upgrade results, with sample sizes and conditions."
+      ],
+      "contracts": [
+        "api",
+        "schema"
+      ]
+    }
+  ]
+}
