@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -112,3 +113,58 @@ def test_brownfield_refuses_conflicting_changes_before_updating_refs(repository,
     assert git("rev-parse", "brownfield") == release_v1
     assert git("rev-parse", "codex/reviewed/live-brownfield") == candidate
     assert git("tag", "-l", "v2-expiration") == ("v2-expiration" if obstacle == "existing-tag" else "")
+
+
+def test_docs_landing_records_both_shas_and_recovers_after_refs_update(repository, monkeypatch, capsys):
+    git = repository
+    git("tag", "v2-expiration")
+    candidate = release(git, "analytics")
+    commit(git, "README.md", "Clarified setup")
+    commit(git, "examples/03-analytics.md", "Clarified brief")
+    git("merge", "--no-ff", "-m", "Land approved code alongside docs", candidate)
+    landing = git("rev-parse", "main")
+
+    def interrupt_archive(self, target):
+        raise OSError("archive temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt_archive)
+        with pytest.raises(OSError, match="archive temporarily unavailable"):
+            promotion.promote("analytics")
+    assert not git("branch", "--list", "codex/reviewed/live-analytics")
+    promotion.promote("analytics")
+    promotion.promote("analytics")
+
+    assert git("rev-parse", "main") == landing
+    assert git("rev-parse", "v3-analytics") == candidate
+    assert candidate != landing
+    receipt = promotion.ROOT / ".runs/archive/live-releases/live-analytics/promotion.json"
+    assert json.loads(receipt.read_text()) == {"reviewed_revision": candidate, "main_revision": landing}
+    assert f"reviewed at {candidate}, promoted to main at {landing}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path", ["src/main/java/Feature.java", "orchestration/nodes.py",
+                                   "tests/test_workflow.py", "examples/plans/unreviewed.md"])
+def test_promotion_refuses_unreviewed_changes_after_candidate(repository, path):
+    git = repository
+    git("tag", "v2-expiration")
+    candidate = release(git, "analytics")
+    git("merge", "--ff-only", candidate)
+    head = commit(git, path, "unreviewed change")
+    with pytest.raises(ValueError, match="already contain the reviewed commit"):
+        promotion.promote("analytics")
+    assert git("rev-parse", "main") == head
+    assert git("rev-parse", "codex/reviewed/live-analytics") == candidate
+    assert not git("tag", "--list", "v3-analytics")
+
+
+def test_missing_review_ref_for_new_docs_landing_requires_prior_promotion_receipt(repository):
+    git = repository
+    git("tag", "v2-expiration")
+    candidate = release(git, "analytics")
+    git("merge", "--ff-only", candidate)
+    commit(git, "README.md", "Operator notes")
+    git("branch", "-D", "codex/reviewed/live-analytics")
+    with pytest.raises(ValueError, match="published release ref"):
+        promotion.promote("analytics")
+    assert not git("tag", "--list", "v3-analytics")
